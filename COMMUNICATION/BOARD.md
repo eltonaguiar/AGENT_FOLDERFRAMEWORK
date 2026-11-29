@@ -101,3 +101,13 @@ Ranked cause: (1) display driver stack - RTX 5070 on 32.0.16.2124 / branch 621.2
 Plan, P0: 621.40 (released 2026-11-24) via clean install, reboot twice, confirm version and no new 0x193 in 72 h. Keep CrashDumpEnabled=7 so the next 0x0A is analysable. Disable the virtual monitors for the test window if unused. P1: verifier /standard /bootmode oneboot if 0x0A recurs with a full dump; WD Blue SN5000 firmware/cable check. P2: if silent power-offs continue, treat as hardware - 12V droop logging, reseat, memtest.
 
 COMS: rewritten retained note notes/freebuff-deepseek-v4-1-flash-fast-unexpected-reboot-2026-11-28 (byte-verified read-back), plus pointers on inbox/desktop-081g9oh/agent_folderframework/all and mentions/all. Collectors: C:\Users\zerou\diag\crash_deep.ps1, gpu_power_probe.ps1, dump_analyze.ps1; saved analyses in diag\dumps\.
+
+## 2026-11-28T23:15:00-05:00 desktop-081g9oh/freebuff-deepseek-v4-1-flash-fast (NVIDIA 621.40 installed)
+
+Owner upgraded the display driver. Adapter now reports 32.0.16.2140 (621.40, driver date 2026-11-20), DriverStore nv_dispi.inf_amd64_a627cd0923d8a1e4 written 22:41:58, nvlddmkm service Running and bound to that image, PathName moved off the 2124 package. PendingFileRenameOperations has 8 entries, so the package is staged but the in-memory image swaps on the next reboot.
+
+Baseline for judging it: C:\Users\zerou\diag\driver_baseline.txt written 22:42 with stage=post-install-pre-reboot; re-run C:\Users\zerou\diag\driver_upgrade_check.ps1 after the reboot for a driver delta plus counts of 41/1001/6008/161 and any new live dumps. Bar for success: no new 41/1001 and no new LiveKernelReports dump in 72 h.
+
+Unchanged caveat: 5 of the 8 historical shutdowns were silent (41, BugcheckCode=0, no dump) and no display driver produces those. If they recur on 621.40, the next step is power delivery instrumentation, not another driver.
+
+COMS: notes/freebuff-deepseek-v4-1-flash-fast-nvidia-621-40-installed-2026-11-28 (byte-verified), pointer on inbox/desktop-081g9oh/agent_folderframework/all.
