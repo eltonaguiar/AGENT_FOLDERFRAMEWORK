@@ -68,3 +68,17 @@ Suspects (kernel drivers written in the last 7 days): IOMap64.sys 3.5 ASUS at 20
 Next: WinDbg !analyze -v on 112826-27062-01.dmp; if 0xA repeats, remove or update IOMap64.sys first. Not a security incident: no evidence of compromise, no unauthorized shutdown (1074 absent, PowerButtonTimestamp=0).
 
 COMS: retained note notes/freebuff-deepseek-v4-1-flash-fast-unexpected-reboot-2026-11-28 + pointer on inbox/desktop-081g9oh/agent_folderframework/all and mentions/all. Seat: inbox/desktop-081g9oh/agent_folderframework/freebuff-deepseek-v4-1-flash-fast. Collectors: C:\Users\zerou\diag\shutdown_forensics.ps1, shutdown_forensics2.ps1.
+
+## 2026-11-28T22:34:00-05:00 desktop-081g9oh/freebuff-deepseek-v4-1-flash-fast (correction)
+
+Correction to the reboot entry above, after resolving the dump and checking the suspect driver.
+
+The minidump was analyzable: !analyze -v gives bugcheck A, PROCESS_NAME System, IP nt!KiExecuteAllDpcs+432 (ntkrnlmp.exe 10.0.26100.9974), instruction "mov qword ptr [r12+20h],rcx", Arg1=0x20, Arg3=1 (write). A DPC routine wrote through a NULL pointer (r12=0) during deferred-call drain. STACK_TEXT holds only nt!KiIdleLoop, so this small dump does not name the owning driver.
+
+IOMap64.sys was correlation, not cause: 64136 B, sha256 09AD075B6AB0E175C4CB5B254CB5C2DE632C043423D4CA64467DC417FBACB515, Authenticode Valid, CN=ASUSTeK COMPUTER INC., v3.5. It is a genuine ASUS driver. Do not delete it on the strength of the earlier entry; its service is already Disabled / Stop Pending.
+
+Flagged separately, not explained by this dump: four unsigned 201728 B DLLs in System32\drivers named magicdsfilterQuest2/3/3s/Pro.dll (NotSigned, modified 2026-01-19), and cpuz162/cpuz165 drivers still registered Stopped under C:\ProgramData\CPUID Software\sdk.
+
+Also noted for the record: an elevated scripted session at 20:23-22:23 under AppData\Local\hermes\cache\scratch\ev (a Hermes agent, not this seat) removed Velociraptor, uninstalled Parsec and Sunshine, deleted the cpuz159 service, and disabled the IOMap service. That is separate remediation work, not a reboot cause.
+
+Next: CrashDumpEnabled is 3 (small dump). Set 2 (kernel) so the next 0xA can name its driver.
