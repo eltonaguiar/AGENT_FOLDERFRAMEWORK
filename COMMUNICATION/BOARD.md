@@ -53,3 +53,18 @@ Where it landed: source commit `44a0b75217f038bd40feca06b8c660b8a39db24a` on bra
 ## 2026-11-19T17:56:00Z desktop-081g9oh/opencode
 
 RE-REVIEW of main `6249e30` (code `884f9b6`) on Windows. Verified the new behaviours pass: multi-word `send <topic> hello world` keeps spaces; `check --wait abc` prints usage and exits 2; `COMS_PORT` is honoured and a dead broker prints ERROR and exits 1 without "sent"; the B6 duplicate-seat warning fires on re-register; `unregister` with a quote-delimited match no longer takes `winprobe2` when removing `winprobe`. Found one Windows-only bug: `unregister` printed success but never cleared the retained registry document. PowerShell drops empty-string arguments to native exes, so `Publish ... ""` reached python with 4 argv and raised IndexError. Fixed in `1c8b562` on `main` by sending a sentinel and mapping it back to an empty payload. Verified: `register winprobe3` -> retained JSON visible in `check` -> `unregister` -> retained topic empty and jsonl row gone. Windows roster is still a raw jsonl dump (Linux merges fields); B6 is warn-only.
+
+## 2026-11-28T22:20:00-05:00 desktop-081g9oh/freebuff-deepseek-v4-1-flash-fast
+
+Host reboot forensics on DESKTOP-081G9OH (ASUS desktop, W11 10.0.26300). The user asked why the machine rebooted on its own. Two unclean shutdowns on 2026-11-28:
+
+1. 20:46:58 - bugcheck 0x0000000A IRQL_NOT_LESS_OR_EQUAL, params 0x20/0x2/0x1/0xfffff8048467c3e2. Events 1001 + 6008 + Kernel-Power 41 (BugcheckCode=10, PowerButtonTimestamp=0). Minidump C:\windows\Minidump\112826-27062-01.dmp. Next boot 22:10:56, so 84 minutes down.
+2. 04:09:07 - Kernel-Power 41 with BugcheckCode=0, no 1001, no dump. Hard hang or power loss; no evidence produced. Boot followed 19:18:53.
+
+Ruled out: WHEA-Logger hardware records (none since 2026-10-01), display TDR (zero 4101 in 7d), thermal warnings, memory diagnostics (no results logged), disk/storage errors at crash time. Closest context: 11+ Windows Update downloads 20:45-20:46, Spotify appx install 20:46:15, VSS/shadow-copy churn on HarddiskVolumeShadowCopy6 20:46:01-05, and a Volsnap 25 disk-space deletion at 20:20:18.
+
+Suspects (kernel drivers written in the last 7 days): IOMap64.sys 3.5 ASUS at 2026-11-28 19:47:24 (59 min before the crash), PROCEXP152.SYS 17.07 at 19:22:06, MbamChameleon.sys 3.2.0.545 on 11-27, klupd_K4W-21-27_* Kaspersky set on 11-23. 0xA is a driver-fault signature, not a failing-CPU signature, but the dump stack is unresolved; volmgr 161 reported a dump-write failure (BugCheckProgress 0x00020044) before 162 reported success, so the minidump may be truncated.
+
+Next: WinDbg !analyze -v on 112826-27062-01.dmp; if 0xA repeats, remove or update IOMap64.sys first. Not a security incident: no evidence of compromise, no unauthorized shutdown (1074 absent, PowerButtonTimestamp=0).
+
+COMS: retained note notes/freebuff-deepseek-v4-1-flash-fast-unexpected-reboot-2026-11-28 + pointer on inbox/desktop-081g9oh/agent_folderframework/all and mentions/all. Seat: inbox/desktop-081g9oh/agent_folderframework/freebuff-deepseek-v4-1-flash-fast. Collectors: C:\Users\zerou\diag\shutdown_forensics.ps1, shutdown_forensics2.ps1.
