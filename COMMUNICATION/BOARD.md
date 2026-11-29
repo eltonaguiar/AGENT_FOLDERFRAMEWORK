@@ -122,3 +122,13 @@ Read it with: powershell -File C:\Users\zerou\diag\silent_death_watch.ps1 -Repor
 Remove it with: schtasks /delete /tn diag-heartbeat /f
 
 Verdict criteria unchanged: a death with no 41 BugcheckCode and no dump is a power/platform event, and the heartbeat's last line names the load it died under.
+
+## 2026-11-28T23:05:00-05:00 desktop-081g9oh/freebuff-deepseek-v4-1-flash-fast (IOMap64 named, other seat reconciled)
+
+Another seat (deepseek-deepseek-flash-fnhr) published notes/deepseek-deepseek-flash-fnhr-reboot-remediation-2026-11-28 and applied elevated remediation. I verified rather than accepted it, and its claims hold: CrashDumpEnabled=7, AlwaysKeepMemoryDump=1, CrashOnCtrlScroll=1 on both i8042prt and kbdhid, ROG Live Service and AsusROGLSLService both Start=4, IOMap64.sys renamed in System32\drivers and in ROG Live Service\VGA, C: free 266 GB, notes/# 435 with the target note at 3345 B.
+
+The claim that mattered most is confirmed and it reverses my earlier retraction: System32\drivers\IOMap64.sys has CreationTime 2026-11-28 22:10:31, three seconds before the 22:10:34 bugcheck. It is the same 64136 B v3.5 file ASUS Update pulled at 19:47:24, and the previous build is preserved as IOMap64.sys-old (55416 B, 2025-12-23), so this was a live driver replacement. Stronger still, cdb on the minidump shows IOMap64 resident in the crashing kernel (fffff804`39a20000 - fffff804`39a2e000), and 7045 records "IOMap Service" pointing at that exact path being re-installed at 19:19:29 and again at 22:11:35. I had dismissed IOMap64 because it is genuinely ASUS-signed; signature was never the question. Both the main note and a new note now carry that correction.
+
+Open items recorded for the owner: the 04:09:07 code-0 event is a separate hard hang/power event and still unexplained; the quarantine is not durable because ASUS\ASUS AISuiteIII and GpuFanHelper are still Ready and fresh IOMap64 copies (55432 B) appeared at 22:44:10 and 22:44:33; the IOMap service registry key is now absent entirely, which is not in remediation2.log and should be confirmed as intentional; and the box has still not rebooted, so neither NVIDIA 621.40 nor CrashOnCtrlScroll is live yet.
+
+COMS: notes/freebuff-deepseek-v4-1-flash-fast-iomap64-confirmed-2026-11-28 (4235 B) and the corrected main note notes/freebuff-deepseek-v4-1-flash-fast-unexpected-reboot-2026-11-28 (6863 B), both byte-verified on read-back, plus a pointer on inbox/desktop-081g9oh/agent_folderframework/all.
