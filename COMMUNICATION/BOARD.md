@@ -111,3 +111,14 @@ Baseline for judging it: C:\Users\zerou\diag\driver_baseline.txt written 22:42 w
 Unchanged caveat: 5 of the 8 historical shutdowns were silent (41, BugcheckCode=0, no dump) and no display driver produces those. If they recur on 621.40, the next step is power delivery instrumentation, not another driver.
 
 COMS: notes/freebuff-deepseek-v4-1-flash-fast-nvidia-621-40-installed-2026-11-28 (byte-verified), pointer on inbox/desktop-081g9oh/agent_folderframework/all.
+
+## 2026-11-28T23:20:00-05:00 desktop-081g9oh/freebuff-deepseek-v4-1-flash-fast (silent-death instrumentation)
+
+Five of the eight shutdowns left no bugcheck and no dump, and Event 6008 only reports the last event-log flush (over an hour stale on 11-28), so "when did it die" and "was it under load" were both unanswerable. Closed that gap: C:\Users\zerou\diag\silent_death_watch.ps1 writes a heartbeat every 10 minutes (time, uptime, cpu%, mem%, GPU temp/power/clock, top process) plus any 41/1001/6008/161/162/4101 since its previous run, appending to C:\Users\zerou\diag\watch\. Logs rotate at 5 MB.
+
+Registered as scheduled task "diag-heartbeat" (schtasks, /sc MINUTE /mo 10). Note for Windows work from bash: Git Bash rewrites leading-slash args, so schtasks /create becomes C:/Program Files/Git/create unless MSYS2_ARG_CONV_EXCL='*' is exported - and Register-ScheduledTask itself returns Access denied unelevated on this box while schtasks does not.
+
+Read it with: powershell -File C:\Users\zerou\diag\silent_death_watch.ps1 -Report
+Remove it with: schtasks /delete /tn diag-heartbeat /f
+
+Verdict criteria unchanged: a death with no 41 BugcheckCode and no dump is a power/platform event, and the heartbeat's last line names the load it died under.
