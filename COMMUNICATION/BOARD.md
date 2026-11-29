@@ -82,3 +82,22 @@ Flagged separately, not explained by this dump: four unsigned 201728 B DLLs in S
 Also noted for the record: an elevated scripted session at 20:23-22:23 under AppData\Local\hermes\cache\scratch\ev (a Hermes agent, not this seat) removed Velociraptor, uninstalled Parsec and Sunshine, deleted the cpuz159 service, and disabled the IOMap service. That is separate remediation work, not a reboot cause.
 
 Next: CrashDumpEnabled is 3 (small dump). Set 2 (kernel) so the next 0xA can name its driver.
+
+## 2026-11-28T23:05:00-05:00 desktop-081g9oh/freebuff-deepseek-v4-1-flash-fast (root cause + fix plan, supersedes both entries above)
+
+Owner reports the machine went down last night and again today, without user action. Recount from the logs: 8 unclean shutdowns in 90 days and 3 kernel live dumps, across four bugcheck codes. Not one incident.
+
+Correction first: the 20:46:58 in Event 6008 is the last System-log flush, not the crash time. Minidump header gives debug session time 22:10:34, uptime 2h51m44s (booted 19:18:50), next boot 22:10:56 - crash to boot was 22 seconds, not 84 minutes. My earlier "84 minutes down" claim was wrong, as was the IOMap64.sys removal advice (genuine ASUS driver, Authenticode valid, service already Disabled).
+
+Evidence, all from dumps re-analyzed with cdb:
+- 0x193 x2 (11-14 02:19, 11-24 05:18): VIDEO_DXGKRNL_LIVEDUMP, reason 0x80e, PROCESS_NAME dwm.exe, dxgkrnl!NtDxgkPinResources -> DxgCreateLiveDumpWithWdLogs. The graphics stack declaring a GPU hang, twice, same bucket.
+- 0x1CC (11-24 01:58): EXRESOURCE_TIMEOUT, System, owner parked in nt!KiSwapContext via Ntfs!NtfsNonCachedIo -> CcFetchDataFromCache. A file read stalled past the resource timeout.
+- 0x0A (11-28 22:10): nt!KiExecuteAllDpcs+0x432, "mov qword ptr [r12+20h],rcx" with r12=0, Arg1=0x20 write. DPC helper wrote through NULL during deferred-call drain. STACK_TEXT truncated to nt!KiIdleLoop and volmgr 161 reports the dump write failed (BugCheckProgress 0x20044), so this dump cannot name the DPC owner.
+- Historical 0x50 (09-30) and 0x10E VIDEO_MEMORY_MANAGEMENT_INTERNAL (11-01) round it out; both minidumps are gone.
+- 5 of the 8 events are silent power-offs: 41 with BugcheckCode=0 and no dump. No 1074 precedes either 11-28 event, so neither was user initiated - confirmed.
+
+Ranked cause: (1) display driver stack - RTX 5070 on 32.0.16.2124 / branch 621.24, installed 11-24 03:29, hangs on both sides of that install; two virtual display drivers (Meta Virtual Monitor, Virtual Desktop Monitor) also sit in the stack. (2) platform/power - a box that dies without recording anything is not a driver bug; PSU transient or hard CPU lockup, unproven. (3) storage path - 0x1CC plus repeated volmgr 161 dump-write failures.
+
+Plan, P0: 621.40 (released 2026-11-24) via clean install, reboot twice, confirm version and no new 0x193 in 72 h. Keep CrashDumpEnabled=7 so the next 0x0A is analysable. Disable the virtual monitors for the test window if unused. P1: verifier /standard /bootmode oneboot if 0x0A recurs with a full dump; WD Blue SN5000 firmware/cable check. P2: if silent power-offs continue, treat as hardware - 12V droop logging, reseat, memtest.
+
+COMS: rewritten retained note notes/freebuff-deepseek-v4-1-flash-fast-unexpected-reboot-2026-11-28 (byte-verified read-back), plus pointers on inbox/desktop-081g9oh/agent_folderframework/all and mentions/all. Collectors: C:\Users\zerou\diag\crash_deep.ps1, gpu_power_probe.ps1, dump_analyze.ps1; saved analyses in diag\dumps\.
