@@ -491,10 +491,12 @@ resolve_topic() {
 }
 
 cmd_send() {
-  local topic="" msg="" retain=0 force=0 file=""
+  local topic="" msg="" retain=0 force=0 file="" multi=0 key=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --retain|-r) retain=1; shift ;;
+      --multi) multi=1; shift ;;
+      --key) key="${2:-}"; shift 2 ;;
       --force) force=1; shift ;;
       # argv cannot carry a large payload: Linux caps one argument at 128 KiB
       # (MAX_ARG_STRLEN) and Windows cmd.exe at ~8 KiB, so a 500 KB message was
@@ -504,7 +506,7 @@ cmd_send() {
     esac
   done
   if [[ -z "$topic" || ( -z "$msg" && -z "$file" ) ]]; then
-    echo "usage: COMS send [--retain] [--force] [--file <path>] <topic> <message>" >&2
+    echo "usage: COMS send [--retain] [--force] [--file <path>] [--multi | --key <id>] <topic> <message>" >&2
     return 2
   fi
   if [[ -n "$file" ]]; then
@@ -532,6 +534,16 @@ cmd_send() {
       fi
     fi
   fi
+  # Multi-retain: MQTT keeps exactly one retained message per topic, so a second
+  # retained send overwrites the first. Publish each to <topic>/<key> instead;
+  # `COMS read --topic <topic>` enumerates the retained children.
+  if [[ $multi -eq 1 || -n "$key" ]]; then
+    retain=1
+    if [[ -z "$key" ]]; then
+      key="$(date -u +%Y%m%dT%H%M%SZ)-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    fi
+    resolved="${resolved}/$(slug "$key")"
+  fi
   local args=(-q 1)
   [[ $retain -eq 1 ]] && args+=(-r)
   if [[ -n "$file" ]]; then
@@ -554,6 +566,25 @@ cmd_send() {
     echo "sent ${resolved} (qos1, not retained — no delivery guarantee; verify with: COMS check --agent <role>)"
   fi
   return 0
+}
+
+cmd_read() {
+  local topic="" wait_s=3
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --topic|-t) topic="${2:-}"; shift 2 ;;
+      --wait) wait_s="${2:-3}"; shift 2 ;;
+      *) if [[ -z "$topic" ]]; then topic="$1"; fi; shift ;;
+    esac
+  done
+  if [[ -z "$topic" ]]; then
+    echo "usage: COMS read --topic <topic> [--wait N]" >&2
+    return 2
+  fi
+  local resolved
+  resolved="$(resolve_topic "$topic")"
+  echo "reading retained subtopics ${resolved}/# (wait ${wait_s}s)"
+  timeout "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
 }
 
 cmd_unregister() {
@@ -626,7 +657,7 @@ main() {
     learn|help|-h|--help) cmd_learn ;;
     status) cmd_status ;;
     roster|ls|list) cmd_roster ;;
-    check|inbox|read) cmd_check "$@" ;;
+    check|inbox) cmd_check "$@" ;;
     topics|list-topics|bus) cmd_topics "$@" ;;
     register) cmd_register "$@" ;;
     unregister|deregister) cmd_unregister "$@" ;;
@@ -642,6 +673,7 @@ main() {
       cmd_listen "$agent"
       ;;
     send) cmd_send "$@" ;;
+    read) cmd_read "$@" ;;
     guard) cmd_guard "$@" ;;
     *) echo "unknown command: $cmd" >&2; cmd_learn; return 2 ;;
   esac

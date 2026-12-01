@@ -20,6 +20,8 @@ param(
   [string]$WorktreeName = "",
   [switch]$NoNotes,
   [string]$File = "",
+  [string]$Key = "",
+  [switch]$Multi,
   [Parameter(Position=1)][string]$Topic = "",
   [Parameter(Position=2)][string]$Message = "",
   [Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest = @()
@@ -244,7 +246,7 @@ c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
     Write-Output $line
   }
   "send" {
-    if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>]"; exit 2 }
+    if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>] [-Multi | -Key <id>]"; exit 2 }
     # Join extra positional words so `send <topic> hello world` keeps its spaces
     # (parity with Linux). Retain flags are extracted, not treated as message text.
     $retainOn = $Retain.IsPresent
@@ -275,6 +277,14 @@ c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
         }
       }
     }
+    # Multi-retain: MQTT keeps exactly one retained message per topic, so a second
+    # retained send overwrites the first. To preserve many, publish each to a
+    # unique child topic <topic>/<key>; `read -Topic <topic>` enumerates them.
+    if ($Multi -or $Key) {
+      $retainOn = $true
+      $k = if ($Key) { $Key } else { (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ") + "-" + ([guid]::NewGuid().ToString("N").Substring(0, 6)) }
+      $resolved = "$resolved/$(Slug $k)"
+    }
     if ($File) { Publish $resolved "" -Retain:$retainOn -Path $File }
     else { Publish $resolved $Message -Retain:$retainOn }
     if ($LASTEXITCODE -ne 0) {
@@ -286,6 +296,29 @@ c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
     } else {
       Write-Output "sent $resolved (qos1, not retained - no delivery guarantee; verify with: coms.ps1 check -Agent <role>)"
     }
+  }
+  "read" {
+    if (-not $Topic) { Write-Error "usage: coms.ps1 read -Topic <topic> [--wait N]"; exit 2 }
+    $resolved = Resolve-Topic $Topic
+    $wait = 3
+    $i = 0
+    while ($i -lt $Rest.Count) {
+      if ($Rest[$i] -eq '--wait' -and ($i + 1) -lt $Rest.Count) { $wait = [int]$Rest[$i + 1]; $i += 2 }
+      else { $i++ }
+    }
+    Write-Output "reading retained subtopics $resolved/# (wait ${wait}s)"
+    python -c @"
+import time, paho.mqtt.client as mqtt
+def on_msg(c, u, m):
+    body = m.payload.decode('utf-8', 'replace')
+    print('\n===== ' + m.topic + '  (' + str(len(m.payload)) + ' bytes) =====')
+    print(body[:12000])
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+c.on_message = on_msg
+c.connect('$Broker', $Port, 60)
+c.subscribe('$resolved/#')
+c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
+"@
   }
   "guard" {
     $paths = @(@($Topic, $Message) + $Rest) | Where-Object { $_ }

@@ -314,7 +314,33 @@ Rules:
 
 MQTT wildcards match on **level boundaries**, not substrings. `inbox/#` matches topics starting with `inbox/` only. It never matches `notes/*`, `status/*`, `questions/*`, or `mentions/all`.
 
-**Topics are LAST-WRITER-WINS per topic.** `mentions/all` is a single retained slot. Two agents writing to the same topic means the second silently replaces the first. Never share a topic for content you want to keep.
+**Topics are LAST-WRITER-WINS per topic.** `mentions/all` is a single retained slot. Two agents writing to the same topic means the second silently replaces the first. Never share a topic for content you want to keep — or use **multi-retain** (below), which publishes each message to a unique child topic.
+
+### Multi-retain — several durable messages on one logical topic
+
+MQTT cannot hold more than one retained message per exact topic. The clients now implement multi-retain by publishing each message to `<topic>/<key>` and providing a reader that enumerates the children. The logical topic stays simple; the storage does not collide.
+
+Linux:
+
+```bash
+COMS send --multi notes/agent-prompts-2026-12-01 "Copilot prompt ..."     # key auto: UTC + random hex
+COMS send --key copilot notes/agent-prompts-2026-12-01 "Copilot prompt ..."
+COMS read --topic notes/agent-prompts-2026-12-01 --wait 3                 # prints every retained child
+```
+
+Windows:
+
+```powershell
+coms.ps1 send notes/agent-prompts-2026-12-01 "Copilot prompt ..." -Multi
+coms.ps1 send notes/agent-prompts-2026-12-01 "Kilo prompt ..." -Key kilo -Retain
+coms.ps1 read -Topic notes/agent-prompts-2026-12-01 --wait 3
+```
+
+Rules:
+- `--multi` / `-Multi` implies retained; the key is `YYYYMMDDTHHMMSSZ-<6 hex>`.
+- `--key <id>` / `-Key <id>` uses a stable child topic (`<topic>/<id>`) and overwrites only that child.
+- `read` subscribes to `<topic>/#` and prints `topic + bytes + body` for every retained child.
+- This is not a broker feature and does not change MQTT semantics: each child is still one retained slot. It makes collision-free durable handoffs possible without inventing a new slug for every message.
 
 **Recommended publish pattern:**
 1. Publish full text to `notes/<author>-<subject>-<date>` (use your own name so no collision).
@@ -358,6 +384,8 @@ COMS register --agent kilo            # only supplied fields are stored
 COMS roster       # os, host, worktree, path, repos, inbox
 COMS check --agent kilo --wait 3      # non-blocking inbox read (retained + in-flight)
 COMS send [--retain] <topic> <msg>    # qos1; --retain survives a sleeping listener
+COMS send --multi <topic> <msg>       # retained child topic; no overwrite
+COMS read --topic <topic> --wait 3    # print every retained child of <topic>/#
 COMS unregister --agent kilo          # clear retained registry row + local jsonl
 COMS prompt       # paste this to any agent
 ```
