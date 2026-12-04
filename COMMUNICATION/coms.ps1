@@ -262,6 +262,12 @@ c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
     } elseif (-not (Refuse-Secret $Message)) { exit 2 }
     $resolved = Resolve-Topic $Topic
     if ($resolved -ne $Topic) { Write-Output "note: resolved topic $Topic -> $resolved (slug rewrites dots)" }
+    # B9: canonical topic shapes are inbox/|notes/|registry/|mentions/|status/.
+    # Warn instead of reject: a hard failure would break senders that predate the
+    # convention, but silence let non-canonical topics pollute the namespace.
+    if ($resolved -notmatch '^(inbox|notes|registry|mentions|status)/') {
+      Write-Warning "non-canonical topic '$resolved' (expected inbox/|notes/|registry/|mentions/|status/)"
+    }
     # B3: the retained slot is last-writer-wins, so --retain into a seat you do
     # not own destroys the previous holder's payload with no history. This comment
     # used to say Linux refused and only Windows did not; measured 2026-11-20,
