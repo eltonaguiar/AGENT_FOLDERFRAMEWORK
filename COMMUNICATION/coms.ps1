@@ -116,7 +116,7 @@ function Test-Secret([string]$Text) {
     # R4: \S{8,} fired on `token: 12345678` (a test value) while missing short
     # real keys. Require a 20+ char credential-shaped run. Still a speed bump
     # only: the broker is anonymous and plaintext, so nothing secret belongs here.
-    @{ p = "(?i)(?<![?&])(api[_-]?key|client[_-]?secret|secret|password|passwd|token|access[_-]?key)\s*[:=]\s*[\"']?[A-Za-z0-9_\-+/=.]{20,}"; n = "assigned-secret" }
+    @{ p = "(?i)(?<![?&])(api[_-]?key|client[_-]?secret|secret|password|passwd|token|access[_-]?key)\s*[:=]\s*[`"']?[A-Za-z0-9_\-+/=.]{20,}"; n = "assigned-secret" }
   )
   return @($pats | Where-Object { $Text -match $_.p } | ForEach-Object { $_.n })
 }
