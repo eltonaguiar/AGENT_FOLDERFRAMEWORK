@@ -223,6 +223,12 @@ p.write_text('\n'.join(json.dumps(r, separators=(',', ':')) for r in out) + '\n'
 print('roster rows=' + str(len(out)))
 "@
     Publish "registry/$hostName/$wt/$role" $json -Retain
+    # R1: the local row is already written, so a failed publish used to print
+    # "registered" for a seat only this disk knows about. Fail loudly instead.
+    if ($LASTEXITCODE -ne 0) {
+      Write-Error "registry publish to ${Broker}:${Port} failed - this seat is LOCAL-ONLY; peers will NOT see $inbox"
+      exit 1
+    }
     Write-Output "registered $inbox"
     Write-Output $json
   }
@@ -339,10 +345,17 @@ c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
   "listen" {
     if (-not $Topic -and -not $Agent) { Write-Error "usage: coms.ps1 listen -Agent <role>   (or: coms.ps1 listen <topic>)"; exit 2 }
     $hn = HostName; $wt = Worktree
-    $topics = if ($Topic) { @((Resolve-Topic $Topic)) } else { @(
-        (Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)"),
-        "inbox/$hn/$wt/all",
-        "mentions/all"
+    # M1: `send -Multi` publishes to <topic>/<key> because a retained topic holds
+    # exactly one payload, so the bare topics missed every multi-retained
+    # broadcast. "foo/#" also matches "foo", so slot + children are covered.
+    $topics = if ($Topic) {
+        $rt = Resolve-Topic $Topic
+        if ($rt -notmatch '[#+]') { $rt = "$rt/#" }
+        @($rt)
+      } else { @(
+        ((Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)") + "/#"),
+        "inbox/$hn/$wt/all/#",
+        "mentions/all/#"
       ) }
     Write-Output ("listening " + ($topics -join ", ") + "  (Ctrl-C to stop; reconnects on broker blips)")
     $subs = ($topics | ForEach-Object { "        c.subscribe('$_')" }) -join "`n"
@@ -377,10 +390,17 @@ $subs
     # tolerate `check -Agent role 3` where the bare number binds to Topic
     if ($Agent -and $Topic -match '^\d+$') { $wait = [int]$Topic; $Topic = "" }
     $hn = HostName; $wt = Worktree
-    $topics = if ($Topic) { @((Resolve-Topic $Topic)) } else { @(
-        (Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)"),
-        "inbox/$hn/$wt/all",
-        "mentions/all"
+    # M1: `send -Multi` publishes to <topic>/<key> because a retained topic holds
+    # exactly one payload, so the bare topics missed every multi-retained
+    # broadcast. "foo/#" also matches "foo", so slot + children are covered.
+    $topics = if ($Topic) {
+        $rt = Resolve-Topic $Topic
+        if ($rt -notmatch '[#+]') { $rt = "$rt/#" }
+        @($rt)
+      } else { @(
+        ((Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)") + "/#"),
+        "inbox/$hn/$wt/all/#",
+        "mentions/all/#"
       ) }
     Write-Output ("checking " + ($topics -join ", ") + " for ${wait}s [seat source: " + $script:WtSource + "]")
     $subs = ($topics | ForEach-Object { "c.subscribe('$_')" }) -join "`n"

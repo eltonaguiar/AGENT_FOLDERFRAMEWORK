@@ -189,6 +189,33 @@ printf '\n=== 8. secret guard ===\n'
 bash "$COMS" register --agent ci-agent --goal 'AKIAIOSFODNN7EXAMPLE' >/dev/null 2>&1
 expect_exit 'aws-key shaped goal refused' 2 $?
 
+# ------------------------------ 9. M1 multi-retain broadcast visibility
+# `send --multi` stores broadcasts on <topic>/<key>; check and listen must hear
+# them. Measured 2026-12-05: 4 live mentions/all/* broadcasts, `check` showed 0.
+printf '\n=== 9. multi-retain broadcast visibility ===\n'
+MKEY="ci-multi-$RANDOM"
+WROTE+=("mentions/all/$MKEY")
+bash "$COMS" send --multi --key "$MKEY" 'mentions/all' 'multi broadcast payload' >/dev/null 2>&1
+expect_exit 'multi send exits 0' 0 $?
+seen="$(bash "$COMS" check --agent ci-agent --wait 2 --no-notes 2>&1)"
+case "$seen" in
+  *"mentions/all/$MKEY"*) pass 'check sees the multi-retained child' "mentions/all/$MKEY" ;;
+  *) fail 'check sees the multi-retained child' "missing mentions/all/$MKEY" ;;
+esac
+LKEY="ci-listen-$RANDOM"
+WROTE+=("mentions/all/$LKEY")
+bash "$COMS" listen --agent ci-agent > "$WORK/listen.out" 2>&1 &
+LISTEN_PID=$!
+sleep 2
+bash "$COMS" send --multi --key "$LKEY" 'mentions/all' 'listen probe payload' >/dev/null 2>&1
+sleep 2
+kill "$LISTEN_PID" 2>/dev/null
+expect_eq 'listener started' 1 "$(grep -c 'listening' "$WORK/listen.out")"
+case "$(cat "$WORK/listen.out")" in
+  *"mentions/all/$LKEY"*) pass 'listen wakes on a multi-retained broadcast' "mentions/all/$LKEY" ;;
+  *) fail 'listen wakes on a multi-retained broadcast' "missing mentions/all/$LKEY" ;;
+esac
+
 # ------------------------------------------------------------- summary
 printf '\n=== summary ===\n'
 printf 'PASS: %d / FAIL: %d / SKIP: %d\n' "$PASS" "$FAIL" "$SKIP"

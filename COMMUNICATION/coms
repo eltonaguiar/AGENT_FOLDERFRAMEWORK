@@ -270,7 +270,13 @@ p.parent.mkdir(parents=True, exist_ok=True)
 p.write_text("\n".join(json.dumps(r, separators=(",", ":")) for r in out) + "\n", encoding="utf-8")
 print("roster rows=%d" % len(out))
 PY
-  mosquitto_pub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"
+  # R1: the local row is written above, so an unreachable broker still printed
+  # "registered" and the seat existed only on this disk — peers read it as dead
+  # and messages addressed to it went nowhere. Fail loudly instead.
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"; then
+    echo "ERROR: registry publish to ${BROKER}:${PORT} failed — this seat is LOCAL-ONLY; peers will NOT see ${INBOX}" >&2
+    return 1
+  fi
   echo "registered ${INBOX}"
   echo "$json"
 }
@@ -326,10 +332,15 @@ cmd_listen() {
   trap 'echo "listener stopped"; exit 0' INT TERM
   trap '' PIPE
   while true; do
+    # M1: `send --multi` publishes to `mentions/all/<key>` and
+    # `inbox/<host>/<wt>/all/<key>` because a retained topic holds exactly one
+    # payload. Subscribing to the bare topic therefore missed every multi-retained
+    # broadcast (measured 2026-12-05: 4 live on mentions/all/*, listener deaf to
+    # all of them). `foo/#` also matches `foo`, so it covers slot + children.
     mosquitto_sub -h "$BROKER" -p "$PORT" -v \
-      -t "${INBOX}" \
-      -t "inbox/${HOST}/${WT}/all" \
-      -t "mentions/all" || true
+      -t "${INBOX}/#" \
+      -t "inbox/${HOST}/${WT}/all/#" \
+      -t "mentions/all/#" || true
     echo "listener dropped (broker restart or network) — reconnecting in 5s" >&2
     sleep 5
   done
@@ -365,16 +376,20 @@ cmd_check() {
   tmp="$(mktemp)"
   # Do NOT pass --no-retained: retained messages are the only thing that
   # survives while your listener is down, and they are delivered on subscribe.
+  # M1: subtree subscriptions. `send --multi` writes broadcasts to
+  # `mentions/all/<key>` / `inbox/<host>/<wt>/all/<key>`; with the bare topics
+  # here, `check` reported "no messages" while 4 broadcasts sat retained on the
+  # bus (measured 2026-12-05). `foo/#` matches `foo` too, so nothing is lost.
   timeout $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -v -W "$wait_s" \
-    -t "${INBOX}" \
-    -t "inbox/${HOST}/${WT}/all" \
-    -t "mentions/all" > "$tmp" 2>/dev/null || true
+    -t "${INBOX}/#" \
+    -t "inbox/${HOST}/${WT}/all/#" \
+    -t "mentions/all/#" > "$tmp" 2>/dev/null || true
   local n
   n="$(sort -u "$tmp" | sed '/^$/d' | wc -l | tr -d ' ')"
   sort -u "$tmp" | sed '/^$/d'
   rm -f "$tmp"
   if [[ "$n" -eq 0 ]]; then
-    echo "no messages on ${INBOX}, inbox/${HOST}/${WT}/all, mentions/all"
+    echo "no messages on ${INBOX}/#, inbox/${HOST}/${WT}/all/#, mentions/all/#"
   else
     echo "--- ${n} message(s)"
   fi
