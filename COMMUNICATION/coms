@@ -16,6 +16,14 @@ REPO_URL="https://github.com/eltonaguiar/AGENT_FOLDERFRAMEWORK"
 LOCAL_REG="${HOME}/.coms/agents.jsonl"
 FRAMEWORK="${COMS_FRAMEWORK:-/home/eaguiar2015/AGENT_FOLDERFRAMEWORK}"
 
+# R5: `timeout` is coreutils-only. macOS has no `timeout` unless coreutils is
+# installed (then it is `gtimeout`), so status/check/topics/roster died with
+# "timeout: command not found" on a Mac. Resolve once; degrade to no timeout.
+TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+tmo() {
+  if [[ -n "$TIMEOUT_BIN" ]]; then "$TIMEOUT_BIN" "$@"; else shift; "$@"; fi
+}
+
 host_name() {
   # COMS_HOST lets a machine declare a unique host segment — useful when two
   # PCs share a hostname (cloned images) or when running from a scratch dir.
@@ -111,7 +119,7 @@ EOF
 
 cmd_status() {
   echo "broker ${BROKER}:${PORT}"
-  if timeout 3 bash -c "echo >/dev/tcp/${BROKER}/${PORT}" 2>/dev/null; then
+  if tmo 3 bash -c "echo >/dev/tcp/${BROKER}/${PORT}" 2>/dev/null; then
     echo "tcp: open"
   else
     echo "tcp: closed"
@@ -120,20 +128,20 @@ cmd_status() {
     echo "systemd: $(systemctl is-active mosquitto 2>/dev/null || echo unknown) / enabled=$(systemctl is-enabled mosquitto 2>/dev/null || echo unknown)"
   fi
   echo "--- retained status ---"
-  timeout 3 mosquitto_sub -h "$BROKER" -p "$PORT" -t 'status/#' -v --retained-only -W 2 2>/dev/null || true
+  tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" -t 'status/#' -v --retained-only -W 2 2>/dev/null || true
 }
 
 cmd_roster() {
   mkdir -p "$(dirname "$LOCAL_REG")"
   local tmp
   tmp="$(mktemp)"
-  timeout 4 mosquitto_sub -h "$BROKER" -p "$PORT" -t 'registry/#' -v --retained-only -W 2 >"$tmp" 2>/dev/null || true
+  tmo 4 mosquitto_sub -h "$BROKER" -p "$PORT" -t 'registry/#' -v --retained-only -W 2 >"$tmp" 2>/dev/null || true
   python3 - "$LOCAL_REG" "$tmp" <<'PY'
 import json, sys
 from pathlib import Path
 local, remote = Path(sys.argv[1]), Path(sys.argv[2])
-rows = {}
-def take(obj):
+candidates = {}
+def add(obj):
     # A retained registry payload can be a bare JSON string/number (stale writer,
     # or a topic that is not a registry row). Skip anything that is not an object
     # instead of crashing the whole roster with AttributeError.
@@ -142,26 +150,14 @@ def take(obj):
     key = obj.get("inbox") or obj.get("agent")
     if not key:
         return
-    prev = rows.get(key)
-    if not prev:
-        rows[key] = obj
-        return
-    # B2 residual fix: register now omits blank fields, so merge instead of
-    # replacing — a short update must not erase goal/files/commits from roster.
-    merged = dict(prev)
-    for k, v in obj.items():
-        if v not in (None, ""):
-            merged[k] = v
-    if str(obj.get("registered_at", "")) > str(prev.get("registered_at", "")):
-        merged["registered_at"] = obj.get("registered_at")
-    rows[key] = merged
+    candidates.setdefault(key, []).append(obj)
 if local.is_file():
     for line in local.read_text(encoding="utf-8", errors="replace").splitlines():
         line=line.strip()
         if not line:
             continue
         try:
-            take(json.loads(line))
+            add(json.loads(line))
         except json.JSONDecodeError:
             pass
 if remote.is_file():
@@ -170,12 +166,26 @@ if remote.is_file():
             continue
         _topic, payload = line.split(" ", 1)
         try:
-            take(json.loads(payload))
+            add(json.loads(payload))
         except json.JSONDecodeError:
             pass
-if not rows:
+if not candidates:
     print("no agents registered")
     sys.exit(0)
+# R2: merge oldest -> newest per seat. Merge order used to be arrival order (local
+# rows first, retained broker copy after), so a stale retained payload always won
+# and could overwrite a fresher local goal/todo/commits. Sorting by
+# registered_at makes "newest wins" explicit whatever the arrival order is.
+rows = {}
+for key, objs in candidates.items():
+    objs.sort(key=lambda o: str(o.get("registered_at", "")))
+    merged = {}
+    for obj in objs:
+        for k, v in obj.items():
+            if v not in (None, ""):
+                merged[k] = v
+    merged["inbox"] = merged.get("inbox") or key
+    rows[key] = merged
 print(f"{'OS':<7} {'HOST':<18} {'WORKTREE':<18} {'AGENT':<12} PATH")
 for obj in sorted(rows.values(), key=lambda o: (o.get("os",""), o.get("host",""), o.get("worktree",""), o.get("agent",""))):
     print(f"{obj.get('os','?'):<7} {obj.get('host','?'):<18} {obj.get('worktree','?'):<18} {obj.get('agent','?'):<12} {obj.get('path','')}")
@@ -209,6 +219,12 @@ cmd_register() {
     return 2
   fi
   identity "$agent"
+  # R3: outside a git repo worktree_name() falls back to the directory basename,
+  # inventing a seat (`inbox/<host>/tmp/...`) that no other agent will ever
+  # address. Say so, rather than looking registered and being unreachable.
+  if [[ -z "${COMS_WORKTREE:-}" ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+    echo "warning: not inside a git worktree and COMS_WORKTREE is unset — seat '${WT}' came from the folder name '$(basename "$PWD")'. Run from the worktree or set COMS_WORKTREE=<seat>." >&2
+  fi
   mkdir -p "$(dirname "$LOCAL_REG")"
   local repos json
   repos="$(repo_urls)"
@@ -237,8 +253,11 @@ PY
   printf '%s' "$json" | refuse_secrets || return 2
   # B6: the broker does not enforce unique seats. Warn loudly when this inbox is
   # already taken so two agents do not silently share one wake topic.
+  # R6: `| head -n1` closed the pipe early, so mosquitto_sub died of SIGPIPE and
+  # its stderr was dropped — a genuine duplicate was reported as a clean seat.
+  # -C 1 asks the client to stop after one message instead.
   local prior
-  prior="$(timeout 3 mosquitto_sub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" --retained-only -W 2 2>/dev/null | head -n1)"
+  prior="$(tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" --retained-only -W 2 -C 1 2>/dev/null)"
   if [[ -n "$prior" ]]; then
     echo "warning: ${INBOX} is already registered (duplicate seat); use a session suffix or COMS unregister --agent ${AGENT}" >&2
   fi
@@ -270,7 +289,13 @@ p.parent.mkdir(parents=True, exist_ok=True)
 p.write_text("\n".join(json.dumps(r, separators=(",", ":")) for r in out) + "\n", encoding="utf-8")
 print("roster rows=%d" % len(out))
 PY
-  mosquitto_pub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"
+  # R1: the local row is written above, so an unreachable broker still printed
+  # "registered" and the seat existed only on this disk — peers read it as dead
+  # and messages addressed to it went nowhere. Fail loudly instead.
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"; then
+    echo "ERROR: registry publish to ${BROKER}:${PORT} failed — this seat is LOCAL-ONLY; peers will NOT see ${INBOX}" >&2
+    return 1
+  fi
   echo "registered ${INBOX}"
   echo "$json"
 }
@@ -326,10 +351,15 @@ cmd_listen() {
   trap 'echo "listener stopped"; exit 0' INT TERM
   trap '' PIPE
   while true; do
+    # M1: `send --multi` publishes to `mentions/all/<key>` and
+    # `inbox/<host>/<wt>/all/<key>` because a retained topic holds exactly one
+    # payload. Subscribing to the bare topic therefore missed every multi-retained
+    # broadcast (measured 2026-12-05: 4 live on mentions/all/*, listener deaf to
+    # all of them). `foo/#` also matches `foo`, so it covers slot + children.
     mosquitto_sub -h "$BROKER" -p "$PORT" -v \
-      -t "${INBOX}" \
-      -t "inbox/${HOST}/${WT}/all" \
-      -t "mentions/all" || true
+      -t "${INBOX}/#" \
+      -t "inbox/${HOST}/${WT}/all/#" \
+      -t "mentions/all/#" || true
     echo "listener dropped (broker restart or network) — reconnecting in 5s" >&2
     sleep 5
   done
@@ -354,6 +384,9 @@ cmd_check() {
     echo "usage: COMS check --agent <role> [--wait <seconds>]  (--wait must be a non-negative integer)" >&2
     return 2
   fi
+  # R9: `-W 0` means "no timeout" in some mosquitto builds and "return now" in
+  # others, so `--wait 0` was a coin flip. A zero-second window is useless anyway.
+  (( wait_s < 1 )) && wait_s=1
   agent="${agent:-${COMS_AGENT:-}}"
   if [[ -z "$agent" ]]; then
     echo "usage: COMS check --agent <role> [--wait <seconds>]" >&2
@@ -365,16 +398,20 @@ cmd_check() {
   tmp="$(mktemp)"
   # Do NOT pass --no-retained: retained messages are the only thing that
   # survives while your listener is down, and they are delivered on subscribe.
-  timeout $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -v -W "$wait_s" \
-    -t "${INBOX}" \
-    -t "inbox/${HOST}/${WT}/all" \
-    -t "mentions/all" > "$tmp" 2>/dev/null || true
+  # M1: subtree subscriptions. `send --multi` writes broadcasts to
+  # `mentions/all/<key>` / `inbox/<host>/<wt>/all/<key>`; with the bare topics
+  # here, `check` reported "no messages" while 4 broadcasts sat retained on the
+  # bus (measured 2026-12-05). `foo/#` matches `foo` too, so nothing is lost.
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -v -W "$wait_s" \
+    -t "${INBOX}/#" \
+    -t "inbox/${HOST}/${WT}/all/#" \
+    -t "mentions/all/#" > "$tmp" 2>/dev/null || true
   local n
   n="$(sort -u "$tmp" | sed '/^$/d' | wc -l | tr -d ' ')"
   sort -u "$tmp" | sed '/^$/d'
   rm -f "$tmp"
   if [[ "$n" -eq 0 ]]; then
-    echo "no messages on ${INBOX}, inbox/${HOST}/${WT}/all, mentions/all"
+    echo "no messages on ${INBOX}/#, inbox/${HOST}/${WT}/all/#, mentions/all/#"
   else
     echo "--- ${n} message(s)"
   fi
@@ -387,11 +424,11 @@ cmd_check() {
   if [[ "$notes" -eq 1 ]]; then
     local ntmp ncount
     ntmp="$(mktemp)"
-    timeout 5 mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W 3 -t 'notes/#' >"$ntmp" 2>/dev/null || true
+    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W 3 -t 'notes/#' >"$ntmp" 2>/dev/null || true
     ncount="$(sort -u "$ntmp" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [[ "$ncount" -gt 0 ]]; then
       echo "--- ${ncount} note(s) on notes/# (payloads NOT shown — read one with:)"
-      echo "      mosquitto_sub -h ${BROKER} -t 'notes/<slug>' -W 2"
+      echo "      COMS note notes/<slug>          # one note, UTF-8 safe"
       sort -u "$ntmp" | sed '/^$/d' | awk -F'|' '{printf "    %-66s %7s B\n", $1, $2}'
     fi
     rm -f "$ntmp"
@@ -422,7 +459,7 @@ cmd_topics() {
   esac
   local tmp rows total
   tmp="$(mktemp)"
-  timeout $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W "$wait_s" -t "$pat" >"$tmp" 2>/dev/null || true
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W "$wait_s" -t "$pat" >"$tmp" 2>/dev/null || true
   rows="$(sort -u "$tmp" | sed '/^$/d')"
   rm -f "$tmp"
   total="$(printf '%s\n' "$rows" | sed '/^$/d' | wc -l | tr -d ' ')"
@@ -450,7 +487,12 @@ pats = [
   (r"\bsk-[A-Za-z0-9]{20,}", "sk-token"),
   (r"\bgh[pousr]_[A-Za-z0-9]{20,}", "github-token"),
   (r"\bxox[baprs]-[A-Za-z0-9-]{10,}", "slack-token"),
-  (r"(?i)(?<![?&])(api[_-]?key|secret|password|passwd|token)\s*[:=]\s*\S{8,}", "assigned-secret"),
+  # R4: `\S{8,}` made this fire on `token: 12345678` (a test value) while still
+  # missing short real keys. Require a 20+ char run of credential alphabet, which
+  # is the shape of an actual key. This remains a speed bump, not a guard: a
+  # direct `mosquitto_pub` bypasses it entirely, and the broker is anonymous and
+  # plaintext, so nothing secret belongs on the bus in the first place.
+  (r"(?i)(?<![?&])(api[_-]?key|client[_-]?secret|secret|password|passwd|token|access[_-]?key)\s*[:=]\s*[\"\x27]?[A-Za-z0-9_\-+/=.]{20,}", "assigned-secret"),
 ]
 hits = [name for pat, name in pats if re.search(pat, text)]
 if hits:
@@ -502,6 +544,10 @@ cmd_send() {
       # (MAX_ARG_STRLEN) and Windows cmd.exe at ~8 KiB, so a 500 KB message was
       # simply unpostable through -m on either platform. --file streams it.
       --file) file="${2:-}"; shift 2 ;;
+      # R8: a mistyped flag (`--retian`) used to land in the topic slot and the
+      # command still printed "sent". Anything flag-shaped in the topic position
+      # is now an error; after the topic, a leading dash is just message text.
+      -*) if [[ -z "$topic" ]]; then echo "unknown flag: $1" >&2; return 2; elif [[ -z "$msg" ]]; then msg="$1"; else msg="$msg $1"; fi; shift ;;
       *) if [[ -z "$topic" ]]; then topic="$1"; elif [[ -z "$msg" ]]; then msg="$1"; else msg="$msg $1"; fi; shift ;;
     esac
   done
@@ -584,7 +630,47 @@ cmd_read() {
   local resolved
   resolved="$(resolve_topic "$topic")"
   echo "reading retained subtopics ${resolved}/# (wait ${wait_s}s)"
-  timeout "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
+  tmo "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
+}
+
+cmd_note() {
+  # R10: read exactly ONE retained note (or any single topic). `check` only listed
+  # notes by size and then told the caller to run raw mosquitto_sub; this prints
+  # the payload, its byte count, and stops after one message (`-C 1`) so it cannot
+  # hang on a live topic. `-F '%p'` keeps UTF-8 bytes intact with no extra newline.
+  local topic="" wait_s=3
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --topic|-t) topic="${2:-}"; shift 2 ;;
+      --wait) wait_s="${2:-3}"; shift 2 ;;
+      *) if [[ -z "$topic" ]]; then topic="$1"; fi; shift ;;
+    esac
+  done
+  if [[ -z "$topic" ]]; then
+    echo "usage: COMS note <topic> [--wait N]" >&2
+    return 2
+  fi
+  if ! [[ "$wait_s" =~ ^[0-9]+$ ]]; then
+    echo "usage: COMS note <topic> [--wait N]  (--wait must be a non-negative integer)" >&2
+    return 2
+  fi
+  (( wait_s < 1 )) && wait_s=1
+  local resolved tmp bytes
+  resolved="$(resolve_topic "$topic")"
+  tmp="$(mktemp)"
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -t "$resolved" \
+    -C 1 -W "$wait_s" -N -F '%p' >"$tmp" 2>/dev/null || true
+  bytes="$(wc -c <"$tmp" | tr -d ' ')"
+  if [[ "$bytes" -eq 0 ]]; then
+    rm -f "$tmp"
+    echo "no message on ${resolved} in ${wait_s}s" >&2
+    return 1
+  fi
+  cat "$tmp"
+  rm -f "$tmp"
+  echo
+  echo "--- ${bytes} B from ${resolved}"
+  return 0
 }
 
 cmd_unregister() {
@@ -604,15 +690,28 @@ cmd_unregister() {
     return 2
   fi
   identity "$agent"
-  mosquitto_pub -h "$BROKER" -p "$PORT" -q 1 -r -t "registry/${HOST}/${WT}/${AGENT}" -m ''
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" -q 1 -r -t "registry/${HOST}/${WT}/${AGENT}" -m ''; then
+    echo "ERROR: could not clear registry/${HOST}/${WT}/${AGENT} (broker ${BROKER}:${PORT} unreachable?) — the seat is still advertised" >&2
+    return 1
+  fi
   if [[ -f "$LOCAL_REG" ]]; then
     python3 - "$LOCAL_REG" "$INBOX" <<'PY'
-import sys
+import json, sys
 from pathlib import Path
 p, inbox = Path(sys.argv[1]), sys.argv[2]
 if p.is_file():
-    keep = [l for l in p.read_text(encoding="utf-8", errors="replace").splitlines()
-            if l.strip() and f'"{inbox}"' not in l]
+    keep = []
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        # R7: matching the inbox as a substring deleted every row whose goal or
+        # todo merely mentioned that inbox string. Compare the parsed field.
+        try:
+            if json.loads(line).get("inbox") == inbox:
+                continue
+        except json.JSONDecodeError:
+            pass
+        keep.append(line)
     p.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
 PY
   fi
@@ -674,6 +773,7 @@ main() {
       ;;
     send) cmd_send "$@" ;;
     read) cmd_read "$@" ;;
+    note) cmd_note "$@" ;;
     guard) cmd_guard "$@" ;;
     *) echo "unknown command: $cmd" >&2; cmd_learn; return 2 ;;
   esac

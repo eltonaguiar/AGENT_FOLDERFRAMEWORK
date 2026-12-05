@@ -189,6 +189,127 @@ printf '\n=== 8. secret guard ===\n'
 bash "$COMS" register --agent ci-agent --goal 'AKIAIOSFODNN7EXAMPLE' >/dev/null 2>&1
 expect_exit 'aws-key shaped goal refused' 2 $?
 
+# ------------------------------ 9. M1 multi-retain broadcast visibility
+# `send --multi` stores broadcasts on <topic>/<key>; check and listen must hear
+# them. Measured 2026-12-05: 4 live mentions/all/* broadcasts, `check` showed 0.
+printf '\n=== 9. multi-retain broadcast visibility ===\n'
+MKEY="ci-multi-$RANDOM"
+WROTE+=("mentions/all/$MKEY")
+bash "$COMS" send --multi --key "$MKEY" 'mentions/all' 'multi broadcast payload' >/dev/null 2>&1
+expect_exit 'multi send exits 0' 0 $?
+seen="$(bash "$COMS" check --agent ci-agent --wait 2 --no-notes 2>&1)"
+case "$seen" in
+  *"mentions/all/$MKEY"*) pass 'check sees the multi-retained child' "mentions/all/$MKEY" ;;
+  *) fail 'check sees the multi-retained child' "missing mentions/all/$MKEY" ;;
+esac
+LKEY="ci-listen-$RANDOM"
+WROTE+=("mentions/all/$LKEY")
+bash "$COMS" listen --agent ci-agent > "$WORK/listen.out" 2>&1 &
+LISTEN_PID=$!
+sleep 2
+bash "$COMS" send --multi --key "$LKEY" 'mentions/all' 'listen probe payload' >/dev/null 2>&1
+sleep 2
+kill "$LISTEN_PID" 2>/dev/null
+expect_eq 'listener started' 1 "$(grep -c 'listening' "$WORK/listen.out")"
+case "$(cat "$WORK/listen.out")" in
+  *"mentions/all/$LKEY"*) pass 'listen wakes on a multi-retained broadcast' "mentions/all/$LKEY" ;;
+  *) fail 'listen wakes on a multi-retained broadcast' "missing mentions/all/$LKEY" ;;
+esac
+
+# --------------------------------------------------- 10. hardening R2-R10
+printf '\n=== 10. hardening (R2-R10) ===\n'
+
+# R4: a short test value is not a secret; a 20+ char credential still is.
+if printf 'token: 12345678' | bash "$COMS" guard >/dev/null 2>&1; then
+  pass 'R4 short token value not blocked' 'token: 12345678 accepted'
+else
+  fail 'R4 short token value not blocked' 'false positive'
+fi
+if printf 'api_key: abcdefghijklmnopqrstuvwxyz012345' | bash "$COMS" guard >/dev/null 2>&1; then
+  fail 'R4 long credential still blocked' 'guard said clean'
+else
+  pass 'R4 long credential still blocked' 'assigned-secret'
+fi
+
+# R3: outside a git repo the seat name is invented -- say so.
+r3out="$(cd "$WORK" && env -u COMS_WORKTREE bash "$COMS" register --agent ci-agent 2>&1 >/dev/null)"
+case "$r3out" in
+  *'not inside a git worktree'*) pass 'R3 warns outside a git worktree' 'warning printed' ;;
+  *) fail 'R3 warns outside a git worktree' "$r3out" ;;
+esac
+
+# R8: a mistyped flag must not become the topic.
+bash "$COMS" send --retian notes/ci-r8 'x' >/dev/null 2>&1
+expect_exit 'R8 unknown flag rejected' 2 $?
+
+# R9: --wait 0 is normalised instead of reaching mosquitto as -W 0.
+c0="$(bash "$COMS" check --agent ci-agent --wait 0 --no-notes 2>&1)"
+expect_exit 'R9 check --wait 0 exits 0' 0 $?
+case "$c0" in
+  *'1s window'*) pass 'R9 --wait 0 clamped to 1s' '1s window' ;;
+  *) fail 'R9 --wait 0 clamped to 1s' "$(printf '%s' "$c0" | head -1)" ;;
+esac
+
+# R10: read exactly one note, with its byte count.
+NT="notes/ci-note-$RANDOM"
+WROTE+=("$NT")
+bash "$COMS" send --retain "$NT" 'note body' >/dev/null 2>&1
+nout="$(bash "$COMS" note "$NT" --wait 2 2>&1)"
+case "$nout" in
+  *'note body'*) pass 'R10 note prints the payload' 'note body' ;;
+  *) fail 'R10 note prints the payload' "$nout" ;;
+esac
+case "$nout" in
+  *'9 B from'*) pass 'R10 note reports byte count' '9 B' ;;
+  *) fail 'R10 note reports byte count' "$nout" ;;
+esac
+
+# R2: merge by registered_at, not arrival order. The NEWER row is listed first
+# here, so an arrival-order merge would show "stale".
+R2HOME="$WORK/r2home"
+mkdir -p "$R2HOME/.coms"
+cat > "$R2HOME/.coms/agents.jsonl" <<'EOF'
+{"agent":"r2","host":"h","worktree":"w","inbox":"inbox/h/w/r2","goal":"fresh","registered_at":"2026-06-01T00:00:00Z"}
+{"agent":"r2","host":"h","worktree":"w","inbox":"inbox/h/w/r2","goal":"stale","registered_at":"2026-01-01T00:00:00Z"}
+EOF
+r2out="$(HOME="$R2HOME" bash "$COMS" roster 2>&1)"
+case "$r2out" in
+  *'goal: fresh'*) pass 'R2 newest roster row wins' 'goal: fresh' ;;
+  *) fail 'R2 newest roster row wins' "$r2out" ;;
+esac
+case "$r2out" in
+  *'goal: stale'*) fail 'R2 stale row does not win' 'goal: stale shown' ;;
+  *) pass 'R2 stale row does not win' 'only fresh shown' ;;
+esac
+
+# R7: unregister must not delete a row that merely mentions the inbox string.
+inbox="$(bash "$COMS" register --agent ci-agent --goal 'r7 probe' 2>/dev/null | tail -1 \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["inbox"])')"
+python3 - "$HOME/.coms/agents.jsonl" "$inbox" <<'PY'
+import json, pathlib, sys
+p, inbox = pathlib.Path(sys.argv[1]), sys.argv[2]
+rows = p.read_text(encoding="utf-8").splitlines()
+rows.append(json.dumps({"agent": "ci-decoy", "host": "decoy", "worktree": "seat",
+                        "inbox": "inbox/decoy/seat/ci-decoy", "goal": "peer of " + inbox,
+                        "registered_at": "2026-01-01T00:00:00Z"}))
+p.write_text("\n".join(rows) + "\n", encoding="utf-8")
+PY
+bash "$COMS" unregister --agent ci-agent >/dev/null 2>&1
+survived="$(python3 - "$HOME/.coms/agents.jsonl" <<'PY'
+import json, pathlib, sys
+n = 0
+for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    try:
+        row = json.loads(line)
+    except Exception:
+        continue
+    if row.get("agent") == "ci-decoy":
+        n += 1
+print(n)
+PY
+)"
+expect_eq 'R7 decoy row survives unregister' 1 "$survived"
+
 # ------------------------------------------------------------- summary
 printf '\n=== summary ===\n'
 printf 'PASS: %d / FAIL: %d / SKIP: %d\n' "$PASS" "$FAIL" "$SKIP"

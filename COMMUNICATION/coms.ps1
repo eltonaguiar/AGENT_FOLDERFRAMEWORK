@@ -113,7 +113,10 @@ function Test-Secret([string]$Text) {
     @{ p = "\bsk-[A-Za-z0-9]{20,}"; n = "sk-token" },
     @{ p = "\bgh[pousr]_[A-Za-z0-9]{20,}"; n = "github-token" },
     @{ p = "\bxox[baprs]-[A-Za-z0-9-]{10,}"; n = "slack-token" },
-    @{ p = "(?i)(?<![?&])(api[_-]?key|secret|password|passwd|token)\s*[:=]\s*\S{8,}"; n = "assigned-secret" }
+    # R4: \S{8,} fired on `token: 12345678` (a test value) while missing short
+    # real keys. Require a 20+ char credential-shaped run. Still a speed bump
+    # only: the broker is anonymous and plaintext, so nothing secret belongs here.
+    @{ p = "(?i)(?<![?&])(api[_-]?key|client[_-]?secret|secret|password|passwd|token|access[_-]?key)\s*[:=]\s*[`"']?[A-Za-z0-9_\-+/=.]{20,}"; n = "assigned-secret" }
   )
   return @($pats | Where-Object { $Text -match $_.p } | ForEach-Object { $_.n })
 }
@@ -161,6 +164,11 @@ Do not reinstall the broker. Do not put secrets on the bus.
     if (-not $Agent) { Write-Error "register -Agent <role> is required"; exit 2 }
     $hostName = HostName
     $wt = Worktree
+    # R3: outside a git repo Worktree() falls back to the folder name, inventing
+    # a seat no other agent will address. Say so instead of looking registered.
+    if ($script:WtSource -eq "cwd" -and -not $WorktreeName -and -not $env:COMS_WORKTREE) {
+      Write-Warning ("not inside a git worktree and COMS_WORKTREE is unset - seat '$wt' came from the folder name. Run from the worktree or set $env:COMS_WORKTREE=<seat>.")
+    }
     $role = Slug $Agent
     $inbox = "inbox/$hostName/$wt/$role"
     $repos = @()
@@ -223,21 +231,71 @@ p.write_text('\n'.join(json.dumps(r, separators=(',', ':')) for r in out) + '\n'
 print('roster rows=' + str(len(out)))
 "@
     Publish "registry/$hostName/$wt/$role" $json -Retain
+    # R1: the local row is already written, so a failed publish used to print
+    # "registered" for a seat only this disk knows about. Fail loudly instead.
+    if ($LASTEXITCODE -ne 0) {
+      Write-Error "registry publish to ${Broker}:${Port} failed - this seat is LOCAL-ONLY; peers will NOT see $inbox"
+      exit 1
+    }
     Write-Output "registered $inbox"
     Write-Output $json
   }
   "roster" {
-    if (Test-Path $Reg) { Get-Content $Reg }
+    # R2: the old body dumped the local JSONL and the retained broker rows side
+    # by side, so a stale retained payload was shown as a live seat and there was
+    # no "newest wins". Merge per seat, oldest -> newest, exactly like Linux.
+    $env:COMS_REG = $Reg
     python -c @"
-import time, paho.mqtt.client as mqtt
-seen=[]
-def on_msg(c,u,m):
-    print(m.topic, m.payload.decode())
-c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-c.on_message=on_msg
+import json, os, pathlib, time
+import paho.mqtt.client as mqtt
+local = pathlib.Path(os.environ['COMS_REG'])
+remote = []
+def on_msg(c, u, m):
+    remote.append(m.payload)
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+c.on_message = on_msg
 c.connect('$Broker', $Port, 60)
 c.subscribe('registry/#')
 c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
+cands = {}
+def add(obj):
+    if not isinstance(obj, dict):
+        return
+    key = obj.get('inbox') or obj.get('agent')
+    if not key:
+        return
+    cands.setdefault(key, []).append(obj)
+if local.is_file():
+    for line in local.read_text(encoding='utf-8', errors='replace').splitlines():
+        try:
+            add(json.loads(line))
+        except Exception:
+            pass
+for payload in remote:
+    try:
+        add(json.loads(payload.decode('utf-8', 'replace')))
+    except Exception:
+        pass
+if not cands:
+    print('no agents registered')
+else:
+    rows = {}
+    for key, objs in cands.items():
+        objs.sort(key=lambda o: str(o.get('registered_at', '')))
+        merged = {}
+        for obj in objs:
+            for k, v in obj.items():
+                if v not in (None, ''):
+                    merged[k] = v
+        merged['inbox'] = merged.get('inbox') or key
+        rows[key] = merged
+    print('{:<7} {:<18} {:<18} {:<12} PATH'.format('OS', 'HOST', 'WORKTREE', 'AGENT'))
+    for o in sorted(rows.values(), key=lambda o: (o.get('os', ''), o.get('host', ''), o.get('worktree', ''), o.get('agent', ''))):
+        print('{:<7} {:<18} {:<18} {:<12} {}'.format(o.get('os', '?'), o.get('host', '?'), o.get('worktree', '?'), o.get('agent', '?'), o.get('path', '')))
+        print('        inbox: ' + o.get('inbox', ''))
+        for k in ('goal', 'todo', 'done', 'files', 'commits', 'prompt'):
+            if o.get(k):
+                print('        {}: {}'.format(k, o.get(k)))
 "@
   }
   "heartbeat" {
@@ -246,6 +304,9 @@ c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
     Write-Output $line
   }
   "send" {
+    # R8: a mistyped flag (`--retian`) bound to Positional 1 and the command still
+    # reported "sent". Reject a flag-shaped topic instead of publishing to it.
+    if ($Topic -and $Topic.StartsWith('-')) { Write-Error "unknown flag: $Topic"; exit 2 }
     if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>] [-Multi | -Key <id>]"; exit 2 }
     # Join extra positional words so `send <topic> hello world` keeps its spaces
     # (parity with Linux). Retain flags are extracted, not treated as message text.
@@ -339,10 +400,17 @@ c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
   "listen" {
     if (-not $Topic -and -not $Agent) { Write-Error "usage: coms.ps1 listen -Agent <role>   (or: coms.ps1 listen <topic>)"; exit 2 }
     $hn = HostName; $wt = Worktree
-    $topics = if ($Topic) { @((Resolve-Topic $Topic)) } else { @(
-        (Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)"),
-        "inbox/$hn/$wt/all",
-        "mentions/all"
+    # M1: `send -Multi` publishes to <topic>/<key> because a retained topic holds
+    # exactly one payload, so the bare topics missed every multi-retained
+    # broadcast. "foo/#" also matches "foo", so slot + children are covered.
+    $topics = if ($Topic) {
+        $rt = Resolve-Topic $Topic
+        if ($rt -notmatch '[#+]') { $rt = "$rt/#" }
+        @($rt)
+      } else { @(
+        ((Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)") + "/#"),
+        "inbox/$hn/$wt/all/#",
+        "mentions/all/#"
       ) }
     Write-Output ("listening " + ($topics -join ", ") + "  (Ctrl-C to stop; reconnects on broker blips)")
     $subs = ($topics | ForEach-Object { "        c.subscribe('$_')" }) -join "`n"
@@ -376,11 +444,21 @@ $subs
     }
     # tolerate `check -Agent role 3` where the bare number binds to Topic
     if ($Agent -and $Topic -match '^\d+$') { $wait = [int]$Topic; $Topic = "" }
+    # R9: -W 0 means "no timeout" on some mosquitto builds and "return now" on
+    # others; a zero-second window is useless either way.
+    if ($wait -lt 1) { $wait = 1 }
     $hn = HostName; $wt = Worktree
-    $topics = if ($Topic) { @((Resolve-Topic $Topic)) } else { @(
-        (Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)"),
-        "inbox/$hn/$wt/all",
-        "mentions/all"
+    # M1: `send -Multi` publishes to <topic>/<key> because a retained topic holds
+    # exactly one payload, so the bare topics missed every multi-retained
+    # broadcast. "foo/#" also matches "foo", so slot + children are covered.
+    $topics = if ($Topic) {
+        $rt = Resolve-Topic $Topic
+        if ($rt -notmatch '[#+]') { $rt = "$rt/#" }
+        @($rt)
+      } else { @(
+        ((Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)") + "/#"),
+        "inbox/$hn/$wt/all/#",
+        "mentions/all/#"
       ) }
     Write-Output ("checking " + ($topics -join ", ") + " for ${wait}s [seat source: " + $script:WtSource + "]")
     $subs = ($topics | ForEach-Object { "c.subscribe('$_')" }) -join "`n"
@@ -433,6 +511,7 @@ else:
       if ($Rest[$i] -eq '--wait' -and ($i + 1) -lt $Rest.Count -and $Rest[$i + 1] -match '^\d+$') { $wait = [int]$Rest[$i + 1]; $i += 2 }
       else { $i++ }
     }
+    if ($wait -lt 1) { $wait = 1 }
     Write-Output ("topics matching '$pat' on ${Broker}:${Port} over ${wait}s")
     python -c @"
 import time, paho.mqtt.client as mqtt
@@ -466,11 +545,52 @@ else:
     if (-not $Agent) { Write-Error "unregister -Agent <role> is required"; exit 2 }
     $hostName = HostName; $wt = Worktree; $role = Slug $Agent
     Publish "registry/$hostName/$wt/$role" "" -Retain
+    # R7: a substring match deleted any row whose goal/todo merely mentioned this
+    # inbox. Parse the row and compare the field.
     if (Test-Path $Reg) {
-      $keep = Get-Content $Reg | Where-Object { $_ -and ($_ -notmatch ('"' + [regex]::Escape("inbox/$hostName/$wt/$role") + '"')) }
+      $keep = Get-Content $Reg | Where-Object {
+        $line = $_
+        if (-not $line) { return $false }
+        try { return ((($line | ConvertFrom-Json).inbox) -ne "inbox/$hostName/$wt/$role") } catch { return $true }
+      }
+      if ($null -eq $keep) { $keep = @() }
       Set-Content -Path $Reg -Value $keep
     }
     Write-Output "unregistered inbox/$hostName/$wt/$role"
+  }
+  "note" {
+    # R10: read exactly one retained note. check only listed notes by size and
+    # then pointed at raw mosquitto_sub; this prints the payload and byte count.
+    if (-not $Topic) { Write-Error "usage: coms.ps1 note <topic> [--wait N]"; exit 2 }
+    $wait = 3
+    $i = 0
+    while ($i -lt $Rest.Count) {
+      if ($Rest[$i] -eq '--wait' -and ($i + 1) -lt $Rest.Count -and $Rest[$i + 1] -match '^\d+$') { $wait = [int]$Rest[$i + 1]; $i += 2 }
+      else { $i++ }
+    }
+    if ($wait -lt 1) { $wait = 1 }
+    $env:COMS_NOTE_TOPIC = (Resolve-Topic $Topic)
+    python -c @"
+import os, sys, time
+import paho.mqtt.client as mqtt
+topic = os.environ['COMS_NOTE_TOPIC']
+got = []
+def on_msg(c, u, m):
+    got.append(m.payload)
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+c.on_message = on_msg
+c.connect('$Broker', $Port, 60)
+c.subscribe(topic, qos=1)
+c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
+if not got:
+    sys.stderr.write('no message on ' + topic + ' in ${wait}s
+')
+    sys.exit(1)
+sys.stdout.write(got[0].decode('utf-8', 'replace'))
+sys.stdout.write('
+--- %d B from %s
+' % (len(got[0]), topic))
+"@
   }
   "prompt" {
     Get-Content -Raw (Join-Path (Split-Path $PSCommandPath) "AGENT_REGISTER_PROMPT.md")
