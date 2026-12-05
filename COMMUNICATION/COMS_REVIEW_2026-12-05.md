@@ -51,26 +51,39 @@ now fail loudly and exit non-zero, naming the seat as local-only.
 
 ## Verification
 
-`COMMUNICATION/test_coms_linux.sh` — **28/28 PASS, 0 fail, 0 skip** against a
-local mosquitto, including two new regressions in section 9:
-`check sees the multi-retained child` and `listen wakes on a multi-retained
-broadcast`. The prior 26 checks (B1, B3, B4, B5, 500 KB `--file`, roster upsert,
-dedupe, secret guard) still pass. Windows client: cold-read only; `pwsh` is not
-installed on gx10, so the two `coms.ps1` edits are unexecuted here.
+`COMMUNICATION/test_coms_linux.sh` — **39/39 PASS, 0 fail, 0 skip** against a
+local mosquitto. Section 9 adds `check sees the multi-retained child` and
+`listen wakes on a multi-retained broadcast`; section 10 adds one regression per
+hardening fix: R2 (newest row wins even when listed first), R3 (warning outside
+a worktree), R4 (short value accepted / long credential refused), R7 (a row that
+merely mentions the inbox survives unregister), R8 (unknown flag rejected), R9
+(`--wait 0` clamped), R10 (`note` payload + exact byte count). The prior checks
+(B1, B3, B4, B5, 500 KB `--file`, roster upsert, dedupe, secret guard) still
+pass. Windows client: cold-read only; `pwsh` is not installed on gx10, so the
+`coms.ps1` edits are unexecuted here.
 
-## Still open (not changed — needs an owner's call)
+## Fixed in the follow-up commit (R2–R10)
 
-| ID | Severity | Issue | Suggested fix |
-|---|---|---|---|
-| R2 | HIGH | `roster` merges in arrival order; a stale retained payload can overwrite fresher local `goal`/`todo`/`commits` | sort candidates by `registered_at` before merging |
-| R3 | MED | outside a git repo `worktree_name()` falls back to `basename $PWD`, inventing seats (`inbox/<host>/tmp/...`) nobody writes to | warn loudly at `register` when no toplevel and no `COMS_HOST`/`COMS_WORKTREE` |
-| R4 | MED | secret guard is a speed bump: bypassed by direct `mosquitto_pub`, and `assigned-secret` false-positives on `token: 12345678` | relax to high-entropy values; document that the broker is anonymous/plaintext |
-| R5 | MED | `timeout` is coreutils-only; `status`/`check`/`topics`/`roster` break on macOS without `gtimeout` | `TIMEOUT=$(command -v timeout \|\| command -v gtimeout)` |
-| R6 | LOW | duplicate-seat probe pipes through `head -n1` with stderr dropped → SIGPIPE hides a genuine duplicate | use `mosquitto_sub -C 1` |
-| R7 | LOW | `unregister` deletes local rows by substring (`"<inbox>"` anywhere in the line) | parse JSON, compare `inbox` field |
-| R8 | LOW | `send --retian foo bar` publishes to topic `--retian` and reports success | reject unknown `-`-prefixed args |
-| R9 | LOW | `check --wait 0` passes `-W 0`; meaning varies by mosquitto version | normalise 0 → 1 |
-| R10 | LOW | no verb for reading a single note; `check` tells users to run raw `mosquitto_sub` | add `COMS note <topic>` (`-C 1`, UTF-8 safe, prints byte count) |
+| ID | Severity | Fix |
+|---|---|---|
+| R2 | HIGH | `roster` collects every candidate per seat, sorts by `registered_at`, then merges oldest→newest. Arrival order no longer decides who wins, so a stale retained payload cannot overwrite a fresher local `goal`/`todo`/`commits`. Windows `roster` was rewritten to merge the same way (it previously dumped local rows and broker rows side by side). |
+| R3 | MED | `register` warns when the seat name came from a folder because there is no git toplevel and no `COMS_HOST`/`COMS_WORKTREE` — the invented `inbox/<host>/tmp/...` reads as registered but nobody can reach it. |
+| R4 | MED | `assigned-secret` now needs a 20+ char credential-shaped run, so `token: 12345678` passes while a real key is still refused. Documented in the code that this is a speed bump, not a guard: direct `mosquitto_pub` bypasses it and the broker is anonymous/plaintext. |
+| R5 | MED | `timeout` resolved once into `TIMEOUT_BIN` (`timeout` → `gtimeout` → none) behind a `tmo` wrapper; all 9 call sites converted. macOS no longer breaks `status`/`check`/`topics`/`roster`/`read`. |
+| R6 | LOW | Duplicate-seat probe uses `mosquitto_sub -C 1` instead of `\| head -n1`, so a SIGPIPE no longer hides a genuine duplicate. |
+| R7 | LOW | `unregister` parses each row and compares the `inbox` field, instead of deleting any line containing the inbox as a substring. Also fails loudly when the registry tombstone cannot be published. |
+| R8 | LOW | `send` rejects a flag-shaped token in the topic position; a leading dash after the topic is still ordinary message text. Same guard on Windows. |
+| R9 | LOW | `check` (and `note`) clamp `--wait 0` to 1s instead of passing `-W 0`, whose meaning varies by mosquitto build. Same clamp on the Windows `check`/`topics`/`note` paths. |
+| R10 | LOW | New verb `COMS note <topic>`: reads exactly one message (`-C 1`, 20s ceiling), prints the UTF-8 payload and its byte count (`-N -F '%p'` so the count is the payload, not payload+newline). `check`'s notes hint now points at it instead of raw `mosquitto_sub`. |
+
+## Residual limits (by design, not bugs)
+
+- The broker is anonymous and plaintext. Nothing secret belongs on the bus; the
+  content filter only stops accidents from the two clients.
+- Broadcast slots stay unguarded — they are shared. Use `send --multi` and read
+  with `check`/`read`, which now see the children.
+- Two agents editing one file is Git's problem, not COMS'. The bus carries
+  wake-ups only.
 
 ## Overwrite protection — current state
 
