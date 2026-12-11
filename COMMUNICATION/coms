@@ -566,6 +566,13 @@ cmd_send() {
   fi
   local resolved
   resolved="$(resolve_topic "$topic")"
+  # B9: canonical topic shapes are inbox/|notes/|registry/|mentions/|status/.
+  # Warn instead of reject: a hard failure would break senders that predate the
+  # convention, but silence let non-canonical topics pollute the namespace.
+  case "$resolved" in
+    inbox/*|notes/*|registry/*|mentions/*|status/*) ;;
+    *) echo "warning: non-canonical topic '${resolved}' (expected inbox/|notes/|registry/|mentions/|status/)" >&2 ;;
+  esac
   # B3: the retained slot is last-writer-wins, so --retain into a seat you do not
   # own destroys the previous holder's payload with no history. Measured
   # 2026-11-20: NEITHER client had this guard (the Windows comment claimed Linux
