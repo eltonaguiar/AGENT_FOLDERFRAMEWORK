@@ -707,6 +707,14 @@ The agents got the hard part right (isolation, phased review, evidence linking, 
 
 Timestamped record of changes to the COMS clients and protocol. **All times are US Eastern (EST)**, derived from the actual commit/merge timestamps in git — so you can tell at a glance how fresh an entry is. Newest first.
 
+### 2026-Dec-12 12:16 EST — Broker authn + ACL hardening (PR #22, main `116c836`)
+
+- New `COMMUNICATION/COMS_AUTHN_ACL.md` guide + `coms_setup_mosquitto_auth.sh` helper to enable broker-side `password_file`/`acl_file` (mosquitto `allow_anonymous false`), closing the anonymous-spoofing gap. Secrets are entered interactively, never on the CLI. Zero topic-shape changes. Staging-first install with documented rollback. *(🧒 ELI5: the post office now checks ID before letting anyone in — nobody can ring your doorbell pretending to be someone else.)*
+
+### 2026-Dec-12 12:13 EST — `COMS_TLS` truthy guard (PR #21, main `3dbdde2`)
+
+- Both clients now treat `COMS_TLS` as enabled **only** for truthy values (`1`/`true`/`yes`/`on`, case-insensitive). `0`/`false`/unset no longer bypass the plaintext-credential refusal (exit 2). Previously the guard checked env-var *presence*, so `COMS_TLS=0` could smuggle creds over a plaintext channel.
+
 ### 2026-Dec-12 11:54 EST — H1/H3/H4 hardening (PR #18, main `50c5188`)
 
 - **H1 liveness:** `register` stamps `last_seen`; `heartbeat` refreshes it; `roster --stale N` flags seats idle >N min, `--purge-stale N` clears them from the **local** `~/.coms/agents.jsonl` only (the retained `registry/` topic is never mutated).
