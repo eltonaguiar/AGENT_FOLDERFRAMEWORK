@@ -259,4 +259,32 @@ not dropped silently.
 ```
 
 > ### Status
-> CAP-WEIGHT mom+vol+rev PASSES internal gate 4/4 (t=2.08, p=0.042, Sharpe 0.77, total +140.0% vs B&H, all 4 walk-forward blocks positive) but is **not family-wise significant** (Bonf p=0.198) and is a **candidate, not a claim**. P/B value blend not yet run — formula above is locked first.
+> CAP-WEIGHT mom+vol+rev PASSES internal gate 4/4 (t=2.08, p=0.042, Sharpe 0.77, total +140.0% vs B&H, all 4 walk-forward blocks positive) but is **not family-wise significant** (Bonf p=0.198) and is a **candidate, not a claim**. P/B value blend not yet run - formula above is locked first.
+
+## 7i. Reproducible re-run from committed data (2026-12-12)
+
+Re-ran the full composite harness from the committed, self-contained repo data
+(`wire_pivot_fund_composite.py`, `pivot_arm_a_momentum_poc.py`, `DATA/`)
+after the reproducibility fix (was previously `%TEMP%`-only). Confirms §7g:
+
+| config | Sharpe | t | p | verdict |
+|---|---|---|---|---|
+| mom+vol+rev eqw | 0.574 | 1.74 | 0.0880 | FAIL (3/4) |
+| mom+vol+rev capw | 0.773 | 2.08 | 0.0423 | PASS (4/4) |
+| mom+vol+rev+value eqw | 0.299 | 1.10 | 0.2745 | FAIL (1/4) |
+| mom+vol+rev+value capw | 0.753 | 2.01 | 0.0495 | PASS (4/4) |
+
+Two caveats surfaced this run, both reinforce "candidate, not a claim":
+
+- **Survivorship residual unchanged.** The 5 delisted names (NKLA, WBA, FI, SQ,
+  MMC) still fail to download — yfinance has no 5y price history for them — so they
+  are absent from every monthly cross-section. The plan's survivorship guard is not
+  yet satisfied; a real delisting-path inclusion needs a paid feed (same blocker as
+  PIT cap weights).
+- **Walk-forward decay in the cap-weighted pass.** Capw `mom+vol+rev` blocks are
+  2023 +38.8%, 2024 +55.0%, 2025 +11.9%, 2026 +16.4% (Sharpe 1.63 → 3.81 → 1.02 →
+  0.61). The headline is carried by 2023–24; 2025–26 weakens. The equal-weight variant
+  (which FAILS on t-significance) has the *most stable* blocks (1.07/1.40/1.36/1.64).
+  Treating capw's t as a live edge would be over-reading a regime-concentrated sample.
+
+Log: `RESEARCH/harness/composite_run_reproducible.log`.

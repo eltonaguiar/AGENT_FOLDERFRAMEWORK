@@ -1,0 +1,167 @@
+$FI: possibly delisted; no price data found  (period=5y)
+
+1 Failed download:
+['FI']: possibly delisted; no price data found  (period=5y)
+$MMC: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['MMC']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+$NKLA: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['NKLA']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+$SQ: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['SQ']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+$WBA: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['WBA']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+universe: 226 symbols
+closes: (1241, 226) (2022-01-03 -> 2026-12-11)
+fundamentals: n=226 marketCap_cov=97% priceToBook_cov=98%
+
+====================================================================
+mom+vol+rev [capw=N]  (LO top-quintile, realized 25.0bp, q=0.2)
+====================================================================
+PIVOT GATE REPORT
+==================
+periods             : 60 12-period annualization
+index               : 2022-01-31 00:00:00 .. 2026-12-31 00:00:00
+t-stat method       : newey-west / cluster=month (student-t)
+
+[metrics]
+total return        : +76.36%
+annualized return   : +12.02%
+annualized vol      : 20.93%
+Sharpe             : 0.574
+max drawdown        : -28.81%
+clustered t-stat    : 1.736 (p=0.0880, df=57.0)
+
+[checks]
+[1] significant positive return : FAIL (t=1.736 > crit=2.002 (p=0.0880))
+[2] minimum Sharpe (>= 0.40) : PASS (Sharpe=0.574 vs 0.40)
+[3] drawdown floor (>=-35.0%) : PASS (maxDD=-28.81% vs -35.0%)
+[4] outperform benchmark : PASS (strat=12.02% vs bench=11.06%)
+
+VERDICT: FAIL (3/4 checks passed)
+
+====================================================================
+mom+vol+rev [capw=Y]  (LO top-quintile, realized 25.0bp, q=0.2)
+====================================================================
+PIVOT GATE REPORT
+==================
+periods             : 60 12-period annualization
+index               : 2022-01-31 00:00:00 .. 2026-12-31 00:00:00
+t-stat method       : newey-west / cluster=month (student-t)
+
+[metrics]
+total return        : +139.97%
+annualized return   : +19.13%
+annualized vol      : 24.76%
+Sharpe             : 0.773
+max drawdown        : -26.15%
+clustered t-stat    : 2.078 (p=0.0423, df=57.0)
+
+[checks]
+[1] significant positive return : PASS (t=2.078 > crit=2.002 (p=0.0423))
+[2] minimum Sharpe (>= 0.40) : PASS (Sharpe=0.773 vs 0.40)
+[3] drawdown floor (>=-35.0%) : PASS (maxDD=-26.15% vs -35.0%)
+[4] outperform benchmark : PASS (strat=19.13% vs bench=11.06%)
+
+VERDICT: PASS (4/4 checks passed)
+
+====================================================================
+mom+vol+rev+value [capw=N]  (LO top-quintile, realized 25.0bp, q=0.2)
+====================================================================
+PIVOT GATE REPORT
+==================
+periods             : 60 12-period annualization
+index               : 2022-01-31 00:00:00 .. 2026-12-31 00:00:00
+t-stat method       : newey-west / cluster=month (student-t)
+
+[metrics]
+total return        : +32.63%
+annualized return   : +5.81%
+annualized vol      : 19.41%
+Sharpe             : 0.299
+max drawdown        : -25.71%
+clustered t-stat    : 1.103 (p=0.2745, df=57.0)
+
+[checks]
+[1] significant positive return : FAIL (t=1.103 > crit=2.002 (p=0.2745))
+[2] minimum Sharpe (>= 0.40) : FAIL (Sharpe=0.299 vs 0.40)
+[3] drawdown floor (>=-35.0%) : PASS (maxDD=-25.71% vs -35.0%)
+[4] outperform benchmark : FAIL (strat=5.81% vs bench=11.06%)
+
+VERDICT: FAIL (1/4 checks passed)
+
+====================================================================
+mom+vol+rev+value [capw=Y]  (LO top-quintile, realized 25.0bp, q=0.2)
+====================================================================
+PIVOT GATE REPORT
+==================
+periods             : 60 12-period annualization
+index               : 2022-01-31 00:00:00 .. 2026-12-31 00:00:00
+t-stat method       : newey-west / cluster=month (student-t)
+
+[metrics]
+total return        : +114.53%
+annualized return   : +16.49%
+annualized vol      : 21.90%
+Sharpe             : 0.753
+max drawdown        : -23.16%
+clustered t-stat    : 2.007 (p=0.0495, df=57.0)
+
+[checks]
+[1] significant positive return : PASS (t=2.007 > crit=2.002 (p=0.0495))
+[2] minimum Sharpe (>= 0.40) : PASS (Sharpe=0.753 vs 0.40)
+[3] drawdown floor (>=-35.0%) : PASS (maxDD=-23.16% vs -35.0%)
+[4] outperform benchmark : PASS (strat=16.49% vs bench=11.06%)
+
+VERDICT: PASS (4/4 checks passed)
+
+====================================================================
+MULTIPLE-TESTING (family of 4)
+====================================================================
+  mom+vol+rev [capw=N]                 raw p=0.0880  bonferroni=0.1690  holm=0.1690
+  mom+vol+rev [capw=Y]                 raw p=0.0423  bonferroni=0.1980  holm=0.1690
+  mom+vol+rev+value [capw=N]           raw p=0.2745  bonferroni=0.3520  holm=0.1760
+  mom+vol+rev+value [capw=Y]           raw p=0.0495  bonferroni=1.0000  holm=0.2745
+
+====================================================================
+WALK-FORWARD STABILITY
+====================================================================
+
+-- mom+vol+rev [capw=N] (4 blocks) --
+  block  0: 2023-01-31..2023-12-31  total=+27.1% ann=+27.1% sharpe=1.07 maxDD=-10.4%
+  block  1: 2024-01-31..2024-12-31  total=+22.1% ann=+22.1% sharpe=1.40 maxDD=-6.1%
+  block  2: 2025-01-31..2025-12-31  total=+17.8% ann=+17.8% sharpe=1.36 maxDD=-6.2%
+  block  3: 2026-01-31..2026-12-31  total=+22.7% ann=+22.7% sharpe=1.64 maxDD=-6.0%
+
+-- mom+vol+rev [capw=Y] (4 blocks) --
+  block  0: 2023-01-31..2023-12-31  total=+38.8% ann=+38.8% sharpe=1.63 maxDD=-7.4%
+  block  1: 2024-01-31..2024-12-31  total=+55.0% ann=+55.0% sharpe=3.81 maxDD=-3.0%
+  block  2: 2025-01-31..2025-12-31  total=+11.9% ann=+11.9% sharpe=1.02 maxDD=-8.1%
+  block  3: 2026-01-31..2026-12-31  total=+16.4% ann=+16.4% sharpe=0.61 maxDD=-11.3%
+
+-- mom+vol+rev+value [capw=N] (4 blocks) --
+  block  0: 2023-01-31..2023-12-31  total=+24.6% ann=+24.6% sharpe=1.00 maxDD=-10.5%
+  block  1: 2024-01-31..2024-12-31  total=+9.8% ann=+9.8% sharpe=0.64 maxDD=-7.0%
+  block  2: 2025-01-31..2025-12-31  total=+18.5% ann=+18.5% sharpe=1.77 maxDD=-2.6%
+  block  3: 2026-01-31..2026-12-31  total=+4.9% ann=+4.9% sharpe=0.33 maxDD=-9.9%
+
+-- mom+vol+rev+value [capw=Y] (4 blocks) --
+  block  0: 2023-01-31..2023-12-31  total=+17.0% ann=+17.0% sharpe=0.81 maxDD=-9.8%
+  block  1: 2024-01-31..2024-12-31  total=+60.2% ann=+60.2% sharpe=3.43 maxDD=-4.9%
+  block  2: 2025-01-31..2025-12-31  total=+22.2% ann=+22.2% sharpe=2.19 maxDD=-4.6%
+  block  3: 2026-01-31..2026-12-31  total=+15.9% ann=+15.9% sharpe=0.62 maxDD=-9.7%
+
+====================================================================
+FINAL READING
+====================================================================
+  mom+vol+rev [capw=N]                 -> FAIL (0.57 Sharpe, t=1.74, p=0.0880)
+  mom+vol+rev [capw=Y]                 -> PASS (0.77 Sharpe, t=2.08, p=0.0423)
+  mom+vol+rev+value [capw=N]           -> FAIL (0.30 Sharpe, t=1.10, p=0.2745)
+  mom+vol+rev+value [capw=Y]           -> PASS (0.75 Sharpe, t=2.01, p=0.0495)
