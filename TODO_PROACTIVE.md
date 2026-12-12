@@ -24,10 +24,13 @@ browseros-neo MCP (127.0.0.1:9010) before stalling.
 - [ ] If peers ready => proceed with staged auth rollout (AUTH_ROLLOUT.md).
 
 ## P3 — Arm-A PIT cap-weight build (research/data; heavier)
-- [ ] Probe feasibility of historical shares×price PIT cap weights (yfinance
-      shares outstanding history) — confirm data availability before committing.
-- [ ] If feasible: build collector, extend harness, re-gate.
-- [ ] Else: document PIT limitation, drop cap-weight claim to "candidate only".
+- [x] Feasibility probe: `yf.Ticker(t).get_shares_full()` returns only ~1y of shares
+      history (2025-06→2026-11) — NOT the 2022–2026 window. True PIT cap weights are
+      not buildable from free yfinance; needs a paid historical-shares feed.
+- [x] Resolution: cap-weighted `mom+vol+rev` stays a **candidate, not a claim**;
+      documented as §7h in the pivot plan. Never present as an edge without PIT weights.
+- [ ] (deferred) Long-only / lower-turnover realization (no shares data needed) +
+      longer sample when a paid fundamental feed is available.
 
 ## P4 — Housekeeping
 - [ ] Confirm no other open PRs/actions need triage (gh pr list / actions status).
