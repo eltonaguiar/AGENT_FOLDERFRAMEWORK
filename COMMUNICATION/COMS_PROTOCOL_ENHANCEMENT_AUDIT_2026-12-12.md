@@ -109,3 +109,28 @@ Independent review (g4f CLI, Pollinations provider) corroborates the envelope de
 - **Rollback must be possible before Phase 3 (reject raw on v2).** Keep `coms/v1/` raw-accepting until every consumer has migrated, so the v2 cutover can always be reverted.
 
 *Addendum appended 2026-12-12 from g4f second opinion.*
+
+### Implemented: persistent archiver + dead-letter queue (PR #26, 2026-12-12)
+
+The g4f dual-write observability note above is now implemented. Two additive helpers plus
+a subscriber subcommand land the observability without changing routing or payload format:
+
+- **Add-ComsArchiveEntry / Resolve-ComsArchivePath** — durable append-only
+  nvelope.log write hook. The rchiver subscriber tees every valid envelope here
+  (COMS_ARCHIVE_DIR override; never %TEMP%), so traffic stays reconstructable after
+  retained topics are overwritten (dual-write observability).
+- **Add-ComsDlqEntry** — dead-letter dlq.log for unparseable / invalid-intent /
+  non-envelope payloads with 	s, 	opic, eason, raw payload. Nothing is dropped
+  silently.
+- **coms.ps1 archiver [-Topic/-Agent/-Dir]** — subscriber loop (models listen) that
+  routes valid envelopes to the archive and invalid ones to the DLQ.
+
+Verified: PARSE_OK; Pester 22/22 (new Archive + DLQ block); live-bus smoke sent a valid
+-Envelope to nvelope.log and non-JSON garbage to dlq.log (eason: unparseable-json).
+
+The (from, topic) seq-scope doc note is separate and remains a follow-up: the current
+helper uses a single per-process counter; scoping to (from, topic) will be applied in a
+later phase change (Phase 2 entry gate). Rollback remains possible through Phase 3 because
+v1 raw-accepting is kept until sunset.
+
+*Implementation addendum appended 2026-12-12 with PR #26.*
