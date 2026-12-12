@@ -15,6 +15,7 @@ param(
   [string]$Files = "",
   [string]$Commits = "",
   [string]$Prompt = "",
+  [string]$Capabilities = "",
   [switch]$Retain,
   [switch]$Force,
   [string]$WorktreeName = "",
@@ -100,7 +101,17 @@ function Publish([string]$T, [string]$M, [switch]$Retain, [string]$Path) {
     # masking a SUCCESSFUL retained publish as "failed". We do NOT fire-and-forget:
     # the short loop lets the QoS1 ack land before exit. Verify delivery by
     # read-back (verify-retained / subscriber), never by exit code alone.
-    python -c "import sys, os, time, pathlib, paho.mqtt.client as mqtt; b=pathlib.Path(sys.argv[4]).read_bytes(); c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2); c.connect(sys.argv[1], int(sys.argv[2]), 60); c.publish(sys.argv[3], b, qos=1, $r); c.loop_start(); time.sleep(1); c.loop_stop(); c.disconnect(); sys.stdout.flush(); os._exit(0)" $Broker $Port $T $Path
+    python -c @"
+import sys, os, time, pathlib, paho.mqtt.client as mqtt
+$AuthTlsPy
+b = pathlib.Path(sys.argv[4]).read_bytes()
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+_auth(c)
+c.connect(sys.argv[1], int(sys.argv[2]), 60)
+c.publish(sys.argv[3], b, qos=1, $r)
+c.loop_start(); time.sleep(1); c.loop_stop(); c.disconnect()
+sys.stdout.flush(); os._exit(0)
+"@ $Broker $Port $T $Path
     return
   }
   # Windows PowerShell 5.1 mangles a string passed to a native exe as argv:
@@ -111,7 +122,17 @@ function Publish([string]$T, [string]$M, [switch]$Retain, [string]$Path) {
   $pf = [System.IO.Path]::GetTempFileName()
   [System.IO.File]::WriteAllText($pf, $payload, (New-Object System.Text.UTF8Encoding($false)))
   # Ch1 (message path): same minimal settle window + os._exit(0) as the -File path.
-  python -c "import sys, os, time, pathlib, paho.mqtt.client as mqtt; p=pathlib.Path(sys.argv[4]).read_text(encoding='utf-8'); c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2); c.connect(sys.argv[1], int(sys.argv[2]), 60); c.publish(sys.argv[3], p, qos=1, $r); c.loop_start(); time.sleep(1); c.loop_stop(); c.disconnect(); sys.stdout.flush(); os._exit(0)" $Broker $Port $T $pf
+  python -c @"
+import sys, os, time, pathlib, paho.mqtt.client as mqtt
+$AuthTlsPy
+p = pathlib.Path(sys.argv[4]).read_text(encoding='utf-8')
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+_auth(c)
+c.connect(sys.argv[1], int(sys.argv[2]), 60)
+c.publish(sys.argv[3], p, qos=1, $r)
+c.loop_start(); time.sleep(1); c.loop_stop(); c.disconnect()
+sys.stdout.flush(); os._exit(0)
+"@ $Broker $Port $T $pf
   Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue
 }
 function Test-Secret([string]$Text) {
@@ -138,10 +159,24 @@ function Refuse-Secret([string]$Text) {
   return $true
 }
 
+# H4: optional broker auth/TLS from env (anonymous trusted LAN by default).
+# $AuthTlsPy defines a no-op _auth(c) helper unless COMS_TLS / COMS_USER is
+# set; it is embedded in every MQTT client snippet below. Credentials come from
+# env ONLY (never files/CLI). COMS_PORT stays the TCP port; TLS uses the default
+# CA bundle when COMS_TLS=1 (set COMS_CAFILE for a custom CA).
+$AuthTlsPy = @'
+import os as _os
+def _auth(__c):
+    if _os.environ.get('COMS_TLS'):
+        __c.tls_set(_os.environ.get('COMS_CAFILE', None))
+    if _os.environ.get('COMS_USER'):
+        __c.username_pw_set(_os.environ['COMS_USER'], _os.environ.get('COMS_PASS', ''))
+'@
+
 if ($Command -eq "register" -and $Rest.Count -gt 0) {
   $i = 0
   while ($i -lt $Rest.Count) {
-    if ($Rest[$i] -match '^--?(agent|todo|done|goal|files|commits|prompt)$' -and ($i + 1) -lt $Rest.Count) {
+    if ($Rest[$i] -match '^--?(agent|todo|done|goal|files|commits|prompt|capabilities)$' -and ($i + 1) -lt $Rest.Count) {
       $v = $Rest[$i + 1]
       switch ($Matches[1]) {
         "agent" { $Agent = $v }
@@ -151,6 +186,7 @@ if ($Command -eq "register" -and $Rest.Count -gt 0) {
         "files" { $Files = $v }
         "commits" { $Commits = $v }
         "prompt" { $Prompt = $v }
+        "capabilities" { $Capabilities = $v }
       }
       $i += 2
     } else { $i++ }
@@ -176,6 +212,13 @@ holds exactly ONE payload, so later writes overwrite earlier ones. For durable h
 use dated notes (notes/YYYY-MM-DD/<seat>-<subject>) or send -Multi (unique child
 topics). Retained is not permanent: it only survives until a subscriber attaches and a
 newer retained payload overwrites it; it is not a durable log.
+H1/H3: register stamps last_seen (liveness) and accepts -Capabilities a,b,c to
+advertise what the seat can do. heartbeat -Agent <role> refreshes last_seen locally;
+roster --stale N flags seats idle >N minutes and --purge-stale N clears them from the
+LOCAL file (never the retained registry topic).
+H4: broker auth/TLS is env-gated. Set COMS_USER/COMS_PASS for credentials and
+COMS_TLS=1 for TLS (optionally COMS_CAFILE for a custom CA); unset = anonymous trusted
+LAN as before. Never put secrets on the bus or in any file.
 "@
   }
   "register" {
@@ -191,6 +234,7 @@ newer retained payload overwrites it; it is not a durable log.
     $inbox = "inbox/$hostName/$wt/$role"
     $repos = @()
     try { $repos = @(git remote -v 2>$null | ForEach-Object { ($_ -split '\s+')[1] } | Sort-Object -Unique) } catch {}
+    $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $obj = [ordered]@{
       agent = $role
       host = $hostName
@@ -200,7 +244,8 @@ newer retained payload overwrites it; it is not a durable log.
       inbox = $inbox
       swarmbus_id = "$hostName`__$wt`__$role"
       repos = $repos
-      registered_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+      registered_at = $stamp
+      last_seen = $stamp
     }
     # B2: only emit a key when its flag was supplied, so a short status update
     # does not blank goal/files/commits/prompt/todo/done.
@@ -210,6 +255,8 @@ newer retained payload overwrites it; it is not a durable log.
     if ($Files)   { $obj.files   = $Files }
     if ($Commits) { $obj.commits = $Commits }
     if ($Prompt)  { $obj.prompt  = $Prompt }
+    # H3: -Capabilities a,b,c -> capabilities array (trimmed, empty items dropped).
+    if ($Capabilities) { $obj.capabilities = @($Capabilities -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
     $json = $obj | ConvertTo-Json -Compress
     if (-not (Refuse-Secret $json)) { exit 2 }
     # B6: the broker does not enforce unique seats. Warn loudly when this inbox
@@ -259,6 +306,20 @@ print('roster rows=' + str(len(out)))
     Write-Output $json
   }
   "roster" {
+    # H1: --stale N flags seats whose last_seen/registered_at is older than N
+    # minutes; --purge-stale N also removes them from the LOCAL file (the retained
+    # registry topic is untouched — safe).
+    $staleMin = $null; $purge = $false
+    $i = 0
+    while ($i -lt $Rest.Count) {
+      if ($Rest[$i] -eq '--stale') {
+        if (($i + 1) -lt $Rest.Count -and $Rest[$i + 1] -match '^\d+$') { $staleMin = [int]$Rest[$i + 1]; $i += 2 }
+        else { Write-Error "usage: coms.ps1 roster [--stale N] [--purge-stale N]  (N = minutes)"; exit 2 }
+      } elseif ($Rest[$i] -eq '--purge-stale') {
+        if (($i + 1) -lt $Rest.Count -and $Rest[$i + 1] -match '^\d+$') { $staleMin = [int]$Rest[$i + 1]; $purge = $true; $i += 2 }
+        else { Write-Error "usage: coms.ps1 roster [--stale N] [--purge-stale N]  (N = minutes)"; exit 2 }
+      } else { $i++ }
+    }
     # R2: the old body dumped the local JSONL and the retained broker rows side
     # by side, so a stale retained payload was shown as a live seat and there was
     # no "newest wins". Merge per seat, oldest -> newest, exactly like Linux.
@@ -266,12 +327,14 @@ print('roster rows=' + str(len(out)))
     python -c @"
 import json, os, pathlib, time
 import paho.mqtt.client as mqtt
+$AuthTlsPy
 local = pathlib.Path(os.environ['COMS_REG'])
 remote = []
 def on_msg(c, u, m):
     remote.append(m.payload)
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_msg
+_auth(c)
 c.connect('$Broker', $Port, 60)
 c.subscribe('registry/#')
 c.loop_start(); time.sleep(2); c.loop_stop(); c.disconnect()
@@ -311,14 +374,90 @@ else:
     for o in sorted(rows.values(), key=lambda o: (o.get('os', ''), o.get('host', ''), o.get('worktree', ''), o.get('agent', ''))):
         print('{:<7} {:<18} {:<18} {:<12} {}'.format(o.get('os', '?'), o.get('host', '?'), o.get('worktree', '?'), o.get('agent', '?'), o.get('path', '')))
         print('        inbox: ' + o.get('inbox', ''))
-        for k in ('goal', 'todo', 'done', 'files', 'commits', 'prompt'):
+        for k in ('goal', 'todo', 'done', 'files', 'commits', 'prompt', 'last_seen', 'capabilities'):
             if o.get(k):
                 print('        {}: {}'.format(k, o.get(k)))
 "@
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # H1: stale flag / purge on the LOCAL roster file (retained registry topic untouched).
+    if ($null -ne $staleMin) {
+      $env:COMS_STALE_MIN = [string]$staleMin
+      $env:COMS_PURGE = if ($purge) { "1" } else { "0" }
+      python -c @"
+import json, os, pathlib, datetime
+p = pathlib.Path(os.environ['COMS_REG'])
+now = datetime.datetime.now(datetime.timezone.utc)
+stale_min = float(os.environ['COMS_STALE_MIN'])
+purge = os.environ.get('COMS_PURGE', '0') == '1'
+rows = []
+if p.is_file():
+    for line in p.read_text(encoding='utf-8', errors='replace').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            continue
+flagged_ids = set(); flagged = []
+for r in rows:
+    ls = r.get('last_seen') or r.get('registered_at')
+    if not ls:
+        continue
+    try:
+        dt = datetime.datetime.fromisoformat(ls.replace('Z', '+00:00'))
+    except Exception:
+        continue
+    age_min = (now - dt).total_seconds() / 60.0
+    if age_min > stale_min:
+        flagged_ids.add(r.get('swarmbus_id')); flagged.append((r, age_min))
+if purge and flagged_ids:
+    keep = [r for r in rows if r.get('swarmbus_id') not in flagged_ids]
+    p.write_text('\n'.join(json.dumps(x, separators=(',', ':')) for x in keep) + '\n', encoding='utf-8')
+for r, age in sorted(flagged, key=lambda t: -t[1]):
+    print(f"STALE {age:5.0f}m  {r.get('swarmbus_id')}")
+print(f"roster: {len(flagged)} stale seat(s) of {len(rows)}")
+"@
+      if ($LASTEXITCODE -ne 0) { exit 1 }
+    }
   }
   "heartbeat" {
-    $line = "alive " + (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    $now = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    $line = "alive " + $now
     Publish "status/$(HostName)" $line
+    # H1: when a seat is named, also refresh its last_seen in the local roster so
+    # `roster --stale N` can see liveness without a new topic. No row -> just the
+    # broadcast (unchanged behavior).
+    if ($Agent) {
+      $role = Slug $Agent; $hn = HostName; $wt = Worktree
+      $seat = "$hn`__$wt`__$role"
+      if (Test-Path $Reg) {
+        $env:COMS_REG = $Reg
+        $env:COMS_SEAT = $seat
+        $env:COMS_NOW = $now
+        python -c @"
+import json, os, pathlib
+p = pathlib.Path(os.environ['COMS_REG'])
+seat = os.environ['COMS_SEAT']; now = os.environ['COMS_NOW']
+if p.is_file():
+    out = []; changed = False
+    for line in p.read_text(encoding='utf-8', errors='replace').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if r.get('swarmbus_id') == seat:
+            r['last_seen'] = now; changed = True
+        out.append(r)
+    if changed:
+        p.write_text('\n'.join(json.dumps(x, separators=(',', ':')) for x in out) + '\n', encoding='utf-8')
+        print('heartbeat: refreshed last_seen for ' + seat)
+"@
+      }
+    }
     Write-Output $line
   }
   "send" {
@@ -394,12 +533,14 @@ else:
     Write-Output "reading retained subtopics $resolved/# (wait ${wait}s)"
     python -c @"
 import time, paho.mqtt.client as mqtt
+$AuthTlsPy
 def on_msg(c, u, m):
     body = m.payload.decode('utf-8', 'replace')
     print('\n===== ' + m.topic + '  (' + str(len(m.payload)) + ' bytes) =====')
     print(body[:12000])
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_msg
+_auth(c)
 c.connect('$Broker', $Port, 60)
 c.subscribe('$resolved/#')
 c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
@@ -440,10 +581,12 @@ c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
     $subs = ($topics | ForEach-Object { "        c.subscribe('$_')" }) -join "`n"
     python -c @"
 import time, paho.mqtt.client as mqtt
+$AuthTlsPy
 while True:
     try:
         c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         c.on_message = lambda cl, u, msg: print(msg.topic, msg.payload.decode(), flush=True)
+        _auth(c)
         c.connect('$Broker', $Port, 60)
 $subs
         c.loop_forever()
@@ -496,8 +639,10 @@ $subs
     $subs = ($topics | ForEach-Object { "c.subscribe('$_')" }) -join "`n"
     python -c @"
 import time, paho.mqtt.client as mqtt
+$AuthTlsPy
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = lambda cl, u, msg: print(msg.topic, msg.payload.decode(), flush=True)
+_auth(c)
 c.connect('$Broker', $Port, 60)
 $subs
 c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
@@ -523,11 +668,13 @@ c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
       $notesFilter = if ($Dated) { "notes/+/#" } else { "notes/#" }
       $notesPy = @"
 import time, paho.mqtt.client as mqtt
+$AuthTlsPy
 hits = {}
 def on_message(cl, u, msg):
     hits[msg.topic] = len(msg.payload)
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_message
+_auth(c)
 c.connect('$Broker', $Port, 60)
 c.subscribe('$notesFilter')
 c.loop_start(); time.sleep(3); c.loop_stop(); c.disconnect()
@@ -558,11 +705,13 @@ else:
     Write-Output ("topics matching '$pat' on ${Broker}:${Port} over ${wait}s")
     python -c @"
 import time, paho.mqtt.client as mqtt
+$AuthTlsPy
 hits = {}
 def on_message(cl, u, msg):
     hits[msg.topic] = len(msg.payload)
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_message
+_auth(c)
 c.connect('$Broker', $Port, 60)
 c.subscribe('$pat')
 c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
@@ -620,12 +769,14 @@ else:
     python -c @"
 import os, sys, time
 import paho.mqtt.client as mqtt
+$AuthTlsPy
 topic = os.environ['COMS_NOTE_TOPIC']
 got = []
 def on_msg(c, u, m):
     got.append(m.payload)
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_msg
+_auth(c)
 c.connect('$Broker', $Port, 60)
 c.subscribe(topic, qos=1)
 c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
@@ -660,11 +811,13 @@ sys.stdout.write('
     python -c @"
 import os, sys, time, socket
 import paho.mqtt.client as mqtt
+$AuthTlsPy
 topic = os.environ['COMS_VERIFY_TOPIC']
 wait = int(os.environ['COMS_VERIFY_WAIT'])
 got = []
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = lambda cl, u, m: got.append(m.payload)
+_auth(c)
 try:
     c.connect('$Broker', $Port, 60)
 except Exception as e:
@@ -687,5 +840,5 @@ sys.exit(0)
   "prompt" {
     Get-Content -Raw (Join-Path (Split-Path $PSCommandPath) "AGENT_REGISTER_PROMPT.md")
   }
-  default { Write-Output "commands: learn, register -Agent <role> [-Todo .. -Done ..], roster, heartbeat, send <topic> <message> [-Retain] [-File <path>], guard [files], listen -Agent <role>, check -Agent <role> [-NoNotes] [--dated], verify-retained <topic> [--wait N], topics [pattern] [--wait N], note <topic>, unregister -Agent <role>" }
+  default { Write-Output "commands: learn, register -Agent <role> [-Capabilities a,b,c] [-Todo .. -Done ..], roster [--stale N] [--purge-stale N], heartbeat [-Agent <role>], send <topic> <message> [-Retain] [-File <path>], guard [files], listen -Agent <role>, check -Agent <role> [-NoNotes] [--dated], verify-retained <topic> [--wait N], topics [pattern] [--wait N], note <topic>, unregister -Agent <role>" }
 }

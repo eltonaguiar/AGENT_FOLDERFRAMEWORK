@@ -12,6 +12,19 @@ set -uo pipefail
 
 BROKER="${COMS_BROKER:-192.168.2.52}"
 PORT="${COMS_PORT:-1883}"
+# H4: optional broker auth/TLS from env (anonymous trusted LAN by default). Set
+# COMS_USER/COMS_PASS for credentials and COMS_TLS=1 for TLS (optionally
+# COMS_CAFILE for a custom CA). Secrets come from env ONLY, never files/CLI or
+# the bus. $MQTT_AUTH carries the mosquitto_pub/sub flags appended to every
+# broker invocation below.
+MQTT_AUTH=""
+if [[ -n "${COMS_TLS:-}" ]]; then
+  MQTT_AUTH="${MQTT_AUTH} --tls"
+  if [[ -n "${COMS_CAFILE:-}" ]]; then MQTT_AUTH="${MQTT_AUTH} --cafile ${COMS_CAFILE}"; fi
+fi
+if [[ -n "${COMS_USER:-}" ]]; then
+  MQTT_AUTH="${MQTT_AUTH} --username ${COMS_USER} --pw ${COMS_PASS:-}"
+fi
 REPO_URL="https://github.com/eltonaguiar/AGENT_FOLDERFRAMEWORK"
 LOCAL_REG="${HOME}/.coms/agents.jsonl"
 FRAMEWORK="${COMS_FRAMEWORK:-/home/eaguiar2015/AGENT_FOLDERFRAMEWORK}"
@@ -128,14 +141,29 @@ cmd_status() {
     echo "systemd: $(systemctl is-active mosquitto 2>/dev/null || echo unknown) / enabled=$(systemctl is-enabled mosquitto 2>/dev/null || echo unknown)"
   fi
   echo "--- retained status ---"
-  tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" -t 'status/#' -v --retained-only -W 2 2>/dev/null || true
+  tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t 'status/#' -v --retained-only -W 2 2>/dev/null || true
 }
 
 cmd_roster() {
+  # H1: --stale N flags seats whose last_seen/registered_at is older than N
+  # minutes; --purge-stale N also removes them from the LOCAL file (the retained
+  # registry topic is untouched — safe).
+  local stale_min="" purge=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --stale) stale_min="${2:-}"; shift 2 ;;
+      --purge-stale) stale_min="${2:-}"; purge=1; shift 2 ;;
+      *) echo "unknown arg: $1" >&2; return 2 ;;
+    esac
+  done
+  if [[ -n "$stale_min" ]] && ! [[ "$stale_min" =~ ^[0-9]+$ ]]; then
+    echo "usage: COMS roster [--stale N] [--purge-stale N]  (N = minutes)" >&2
+    return 2
+  fi
   mkdir -p "$(dirname "$LOCAL_REG")"
   local tmp
   tmp="$(mktemp)"
-  tmo 4 mosquitto_sub -h "$BROKER" -p "$PORT" -t 'registry/#' -v --retained-only -W 2 >"$tmp" 2>/dev/null || true
+  tmo 4 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t 'registry/#' -v --retained-only -W 2 >"$tmp" 2>/dev/null || true
   python3 - "$LOCAL_REG" "$tmp" <<'PY'
 import json, sys
 from pathlib import Path
@@ -193,15 +221,54 @@ for obj in sorted(rows.values(), key=lambda o: (o.get("os",""), o.get("host","")
     if repos:
         print(f"{'':<7} repos: {', '.join(repos)}")
     print(f"{'':<7} inbox: {obj.get('inbox','')}")
-    for key in ("goal", "todo", "done", "files", "commits", "prompt"):
+    for key in ("goal", "todo", "done", "files", "commits", "prompt", "last_seen", "capabilities"):
         if obj.get(key):
             print(f"{'':<7} {key}: {obj.get(key)}")
 PY
   rm -f "$tmp"
+  # H1: stale flag / purge on the LOCAL roster file (retained registry topic untouched).
+  if [[ -n "$stale_min" ]]; then
+    python3 - "$LOCAL_REG" "$stale_min" "$purge" <<'PY'
+import json, sys, datetime
+from pathlib import Path
+p = Path(sys.argv[1])
+stale_min = float(sys.argv[2])
+purge = sys.argv[3] == "1"
+now = datetime.datetime.now(datetime.timezone.utc)
+rows = []
+if p.is_file():
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            continue
+flagged_ids = set(); flagged = []
+for r in rows:
+    ls = r.get("last_seen") or r.get("registered_at")
+    if not ls:
+        continue
+    try:
+        dt = datetime.datetime.fromisoformat(ls.replace("Z", "+00:00"))
+    except Exception:
+        continue
+    age_min = (now - dt).total_seconds() / 60.0
+    if age_min > stale_min:
+        flagged_ids.add(r.get("swarmbus_id")); flagged.append((r, age_min))
+if purge and flagged_ids:
+    keep = [r for r in rows if r.get("swarmbus_id") not in flagged_ids]
+    p.write_text("\n".join(json.dumps(x, separators=(",", ":")) for x in keep) + "\n", encoding="utf-8")
+for r, age in sorted(flagged, key=lambda t: -t[1]):
+    print(f"STALE {age:5.0f}m  {r.get('swarmbus_id')}")
+print(f"roster: {len(flagged)} stale seat(s) of {len(rows)}")
+PY
+  fi
 }
 
 cmd_register() {
-  local agent="" todo="" done="" goal="" files="" commits="" prompt=""
+  local agent="" todo="" done="" goal="" files="" commits="" prompt="" capabilities=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --agent) agent="${2:-}"; shift 2 ;;
@@ -211,11 +278,12 @@ cmd_register() {
       --files) files="${2:-}"; shift 2 ;;
       --commits) commits="${2:-}"; shift 2 ;;
       --prompt) prompt="${2:-}"; shift 2 ;;
+      --capabilities) capabilities="${2:-}"; shift 2 ;;
       *) echo "unknown arg: $1" >&2; return 2 ;;
     esac
   done
   if [[ -z "$agent" ]]; then
-    echo "usage: COMS register --agent <provider-model> [--goal t] [--todo t] [--done t] [--files t] [--commits t] [--prompt t]" >&2
+    echo "usage: COMS register --agent <provider-model> [--goal t] [--todo t] [--done t] [--files t] [--commits t] [--prompt t] [--capabilities a,b,c]" >&2
     return 2
   fi
   identity "$agent"
@@ -228,9 +296,10 @@ cmd_register() {
   mkdir -p "$(dirname "$LOCAL_REG")"
   local repos json
   repos="$(repo_urls)"
-  json="$(python3 - "$AGENT" "$HOST" "$WT" "$INBOX" "$SBUS" "$PATH_NOW" "$repos" "$todo" "$done" "$goal" "$files" "$commits" "$prompt" <<'PY'
+  json="$(python3 - "$AGENT" "$HOST" "$WT" "$INBOX" "$SBUS" "$PATH_NOW" "$repos" "$todo" "$done" "$goal" "$files" "$commits" "$prompt" "$capabilities" <<'PY'
 import json, sys, datetime
-agent, host, wt, inbox, sbus, path, repos, todo, done, goal, files, commits, prompt = sys.argv[1:14]
+agent, host, wt, inbox, sbus, path, repos, todo, done, goal, files, commits, prompt, capabilities = sys.argv[1:15]
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 obj = {
   "agent": agent,
   "host": host,
@@ -240,13 +309,17 @@ obj = {
   "inbox": inbox,
   "swarmbus_id": sbus,
   "repos": [r for r in repos.split(",") if r],
-  "registered_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+  "registered_at": ts,
+  "last_seen": ts,
 }
 # B2: only emit a key when its flag was supplied. Emitting all seven keys with
 # empty strings made a short status update silently erase goal/files/commits.
 for k, v in (("goal", goal), ("todo", todo), ("done", done), ("files", files), ("commits", commits), ("prompt", prompt)):
     if v:
         obj[k] = v
+# H3: --capabilities a,b,c -> capabilities array (trimmed, empty items dropped).
+if capabilities:
+    obj["capabilities"] = [c.strip() for c in capabilities.split(",") if c.strip()]
 print(json.dumps(obj))
 PY
 )"
@@ -257,7 +330,7 @@ PY
   # its stderr was dropped — a genuine duplicate was reported as a clean seat.
   # -C 1 asks the client to stop after one message instead.
   local prior
-  prior="$(tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" --retained-only -W 2 -C 1 2>/dev/null)"
+  prior="$(tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "registry/${HOST}/${WT}/${AGENT}" --retained-only -W 2 -C 1 2>/dev/null)"
   if [[ -n "$prior" ]]; then
     echo "warning: ${INBOX} is already registered (duplicate seat); use a session suffix or COMS unregister --agent ${AGENT}" >&2
   fi
@@ -292,7 +365,7 @@ PY
   # R1: the local row is written above, so an unreachable broker still printed
   # "registered" and the seat existed only on this disk — peers read it as dead
   # and messages addressed to it went nowhere. Fail loudly instead.
-  if ! mosquitto_pub -h "$BROKER" -p "$PORT" -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"; then
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"; then
     echo "ERROR: registry publish to ${BROKER}:${PORT} failed — this seat is LOCAL-ONLY; peers will NOT see ${INBOX}" >&2
     return 1
   fi
@@ -327,6 +400,12 @@ Your inbox will be inbox/<host>/<worktree>/<role>.
 Subscribe only to that topic, inbox/<host>/<worktree>/all, and mentions/all.
 Do not subscribe to inbox/<host>/# unless you are the machine monitor.
 Do not put secrets on the bus. Do not reinstall the broker.
+
+H1/H3: register stamps last_seen (liveness) and accepts --capabilities a,b,c.
+heartbeat [--agent <role>] refreshes last_seen locally; roster --stale N flags
+seats idle >N minutes and --purge-stale N clears them from the LOCAL file.
+H4: broker auth/TLS is env-gated. Set COMS_USER/COMS_PASS for credentials and
+COMS_TLS=1 for TLS (optionally COMS_CAFILE); unset = anonymous trusted LAN.
 EOF
 }
 
@@ -356,7 +435,7 @@ cmd_listen() {
     # payload. Subscribing to the bare topic therefore missed every multi-retained
     # broadcast (measured 2026-12-05: 4 live on mentions/all/*, listener deaf to
     # all of them). `foo/#` also matches `foo`, so it covers slot + children.
-    mosquitto_sub -h "$BROKER" -p "$PORT" -v \
+    mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -v \
       -t "${INBOX}/#" \
       -t "inbox/${HOST}/${WT}/all/#" \
       -t "mentions/all/#" || true
@@ -403,7 +482,7 @@ cmd_check() {
   # `mentions/all/<key>` / `inbox/<host>/<wt>/all/<key>`; with the bare topics
   # here, `check` reported "no messages" while 4 broadcasts sat retained on the
   # bus (measured 2026-12-05). `foo/#` matches `foo` too, so nothing is lost.
-  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -v -W "$wait_s" \
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -v -W "$wait_s" \
     -t "${INBOX}/#" \
     -t "inbox/${HOST}/${WT}/all/#" \
     -t "mentions/all/#" > "$tmp" 2>/dev/null || true
@@ -433,7 +512,7 @@ cmd_check() {
     [[ "$dated" -eq 1 ]] && notes_filter="notes/+/#"
     local ntmp ncount
     ntmp="$(mktemp)"
-    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W 3 -t "$notes_filter" >"$ntmp" 2>/dev/null || true
+    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -F '%t|%l' -W 3 -t "$notes_filter" >"$ntmp" 2>/dev/null || true
     ncount="$(sort -u "$ntmp" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [[ "$ncount" -gt 0 ]]; then
       echo "--- ${ncount} note(s) on ${notes_filter} (payloads NOT shown — read one with:)"
@@ -468,7 +547,7 @@ cmd_topics() {
   esac
   local tmp rows total
   tmp="$(mktemp)"
-  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W "$wait_s" -t "$pat" >"$tmp" 2>/dev/null || true
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -F '%t|%l' -W "$wait_s" -t "$pat" >"$tmp" 2>/dev/null || true
   rows="$(sort -u "$tmp" | sed '/^$/d')"
   rm -f "$tmp"
   total="$(printf '%s\n' "$rows" | sed '/^$/d' | wc -l | tr -d ' ')"
@@ -609,10 +688,10 @@ cmd_send() {
   local args=(-q 1)
   [[ $retain -eq 1 ]] && args+=(-r)
   if [[ -n "$file" ]]; then
-    mosquitto_pub -h "$BROKER" -p "$PORT" "${args[@]}" -t "$resolved" -f "$file" 2>/dev/null
+    mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH "${args[@]}" -t "$resolved" -f "$file" 2>/dev/null
     local rc=$?
   else
-    mosquitto_pub -h "$BROKER" -p "$PORT" "${args[@]}" -t "$resolved" -m "$msg" 2>/dev/null
+    mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH "${args[@]}" -t "$resolved" -m "$msg" 2>/dev/null
     local rc=$?
   fi
   if [[ $rc -ne 0 ]]; then
@@ -646,7 +725,7 @@ cmd_read() {
   local resolved
   resolved="$(resolve_topic "$topic")"
   echo "reading retained subtopics ${resolved}/# (wait ${wait_s}s)"
-  tmo "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
+  tmo "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
 }
 
 cmd_note() {
@@ -674,7 +753,7 @@ cmd_note() {
   local resolved tmp bytes
   resolved="$(resolve_topic "$topic")"
   tmp="$(mktemp)"
-  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -t "$resolved" \
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "$resolved" \
     -C 1 -W "$wait_s" -N -F '%p' >"$tmp" 2>/dev/null || true
   bytes="$(wc -c <"$tmp" | tr -d ' ')"
   if [[ "$bytes" -eq 0 ]]; then
@@ -721,7 +800,7 @@ cmd_verify_retained() {
   # stderr) is MISSING (exit 1); stderr non-empty is UNKNOWN (exit 2).
   local out rc errf
   errf="$(mktemp)"
-  out="$(tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -t "$topic" --retained-only -C 1 -W "$wait_s" 2>"$errf")"
+  out="$(tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "$topic" --retained-only -C 1 -W "$wait_s" 2>"$errf")"
   rc=$?
   if [[ -n "$out" ]]; then
     rm -f "$errf"
@@ -741,6 +820,49 @@ cmd_verify_retained() {
   return 1
 }
 
+cmd_heartbeat() {
+  # H1: broadcast liveness on status/<host> (not retained) and, when a seat is
+  # named with --agent, refresh its last_seen in the local roster so
+  # `COMS roster --stale N` can see liveness without a new topic.
+  local agent=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --agent) agent="${2:-}"; shift 2 ;;
+      *) agent="$1"; shift ;;
+    esac
+  done
+  local now
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "status/$(hostname)" -m "alive ${now}" -q 1 2>/dev/null || true
+  if [[ -n "$agent" ]]; then
+    identity "$agent"
+    if [[ -f "$LOCAL_REG" ]]; then
+      python3 - "$LOCAL_REG" "$SBUS" "$now" <<'PY'
+import json, sys
+from pathlib import Path
+p, seat, now = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+if p.is_file():
+    out = []; changed = False
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if r.get("swarmbus_id") == seat:
+            r["last_seen"] = now; changed = True
+        out.append(r)
+    if changed:
+        p.write_text("\n".join(json.dumps(x, separators=(",", ":")) for x in out) + "\n", encoding="utf-8")
+        print("heartbeat: refreshed last_seen for " + seat)
+PY
+    fi
+  fi
+  echo "alive ${now}"
+}
+
 cmd_unregister() {
   # B8: registry/# is retained and never cleared, and ~/.coms/agents.jsonl is
   # append-only, so dead seats accumulate forever. Publishing an empty retained
@@ -758,7 +880,7 @@ cmd_unregister() {
     return 2
   fi
   identity "$agent"
-  if ! mosquitto_pub -h "$BROKER" -p "$PORT" -q 1 -r -t "registry/${HOST}/${WT}/${AGENT}" -m ''; then
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH -q 1 -r -t "registry/${HOST}/${WT}/${AGENT}" -m ''; then
     echo "ERROR: could not clear registry/${HOST}/${WT}/${AGENT} (broker ${BROKER}:${PORT} unreachable?) — the seat is still advertised" >&2
     return 1
   fi
@@ -828,6 +950,7 @@ main() {
     topics|list-topics|bus) cmd_topics "$@" ;;
     register) cmd_register "$@" ;;
     unregister|deregister) cmd_unregister "$@" ;;
+    heartbeat|hb) cmd_heartbeat "$@" ;;
     prompt) cmd_prompt ;;
     listen)
       local agent=""
