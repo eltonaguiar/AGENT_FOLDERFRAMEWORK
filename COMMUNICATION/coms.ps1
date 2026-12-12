@@ -24,6 +24,8 @@ param(
   [string]$File = "",
   [string]$Key = "",
   [switch]$Multi,
+  [switch]$Envelope,
+  [string]$Intent = "",
   [Parameter(Position=1)][string]$Topic = "",
   [Parameter(Position=2)][string]$Message = "",
   [Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest = @()
@@ -157,6 +159,54 @@ function Refuse-Secret([string]$Text) {
     return $false
   }
   return $true
+}
+
+function Get-ComsMid {
+  # Deterministic-ish, collision-safe message id: full UNIX epoch milliseconds
+  # plus an 8-hex random suffix. Two sends in the same millisecond share the ms
+  # prefix, so the random suffix disambiguates them; the ms prefix keeps
+  # ordering/dedup obvious. Works on Windows PowerShell 5.1 (.NET 4.6+ API).
+  $ms = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+  $hex = [guid]::NewGuid().ToString("N").Substring(0, 8)
+  return ("{0}-{1}" -f $ms, $hex)
+}
+
+function Resolve-ComsTarget {
+  # Pure helper: maps a canonical topic to the envelope's `to` array.
+  #   inbox/<host>/<wt>/<agent>  ->  [<agent>]          (addressed to that agent)
+  #   mentions/all                ->  ["*"]              (broadcast)
+  #   notes/, status/, registry/  ->  ["*"]              (broadcast default)
+  # The leading comma keeps the single-element array from being unrolled by
+  # PowerShell's pipeline/return semantics.
+  param([Parameter(Mandatory=$true)][string]$Topic)
+  if ($Topic -match '^inbox/([^/]+)/([^/]+)/(.+)$') { return ,@($Matches[3]) }
+  return ,@('*')
+}
+
+function New-ComsEnvelope {
+  # Additive JSON envelope. Callers pass the resolved seat, topic, body text,
+  # optionally a target list, and the intent. Returns a single-line JSON string.
+  # Backward compatible: the original payload is preserved verbatim under the
+  # `body` key, so a consumer that reads raw text can still recover it.
+  # Inputs are plain values (no network, no global state) -> unit-testable.
+  param(
+    [Parameter(Mandatory=$true)][string]$From,
+    [Parameter(Mandatory=$true)][string]$Topic,
+    [Parameter(Mandatory=$true)][string]$Body,
+    [string[]]$To,
+    [string]$Intent = 'note'
+  )
+  $envObj = [ordered]@{
+    v      = 1
+    mid    = (Get-ComsMid)
+    ts     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    from   = $From
+    to     = if ($To.Count -gt 0) { @($To) } else { @('*') }
+    intent = $Intent
+    topic  = $Topic
+    body   = $Body
+  }
+  return ($envObj | ConvertTo-Json -Compress)
 }
 
 # H4: optional broker auth/TLS from env (anonymous trusted LAN by default).
@@ -477,7 +527,7 @@ if p.is_file():
     # R8: a mistyped flag (`--retian`) bound to Positional 1 and the command still
     # reported "sent". Reject a flag-shaped topic instead of publishing to it.
     if ($Topic -and $Topic.StartsWith('-')) { Write-Error "unknown flag: $Topic"; exit 2 }
-    if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>] [-Multi | -Key <id>]"; exit 2 }
+    if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>] [-Multi | -Key <id>] [-Envelope [-Intent <intent>]]"; exit 2 }
     # Join extra positional words so `send <topic> hello world` keeps its spaces
     # (parity with Linux). Retain flags are extracted, not treated as message text.
     $retainOn = $Retain.IsPresent
@@ -523,7 +573,18 @@ if p.is_file():
       $resolved = "$resolved/$(Slug $k)"
     }
     if ($File) { Publish $resolved "" -Retain:$retainOn -Path $File }
-    else { Publish $resolved $Message -Retain:$retainOn }
+    else {
+      # Envelope (additive, opt-in): only when -Envelope is passed. The raw
+      # message is wrapped as JSON `body`; topic and QoS1/retain transport are
+      # unchanged. Existing raw-text consumers (listen/check/read) are untouched
+      # because the default path is byte-for-byte identical to before.
+      if ($Envelope.IsPresent) {
+        $evSeat = "$(HostName)/$(Worktree)/$(if ($Agent) { Slug $Agent } else { '' })"
+        $evIntent = if ($Intent) { $Intent } elseif ($resolved -match '^mentions/all') { 'mention' } else { 'note' }
+        $Message = New-ComsEnvelope -From $evSeat -Topic $resolved -Body $Message -To (Resolve-ComsTarget $resolved) -Intent $evIntent
+      }
+      Publish $resolved $Message -Retain:$retainOn
+    }
     if ($LASTEXITCODE -ne 0) {
       Write-Error "publish to $resolved failed (broker ${Broker}:${Port} unreachable?) - message NOT sent"
       exit 1
