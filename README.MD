@@ -56,6 +56,7 @@ Similarl for pull requests, the repo name folder, then each PR # , etc.
   - [Per-agent inbox](#per-agent-inbox)
   - [COMS command](#coms-command)
 - [COMS Protocol (Quick Reference)](#coms-protocol-quick-reference)
+- [COMS vs world-class agent-communication tools](#coms-vs-world-class-agent-communication-tools)
 - [Change Log](#change-log)
 - [Review of the Framework](#review-of-eltonaguiaragent_folderframework)
 
@@ -546,7 +547,59 @@ Full deep-dive (topic shapes, forwarding rules, setup, troubleshooting) lives in
 
 ---
 
-========
+## COMS vs world-class agent-communication tools
+
+A frame-by-frame comparison of the COMS protocol against the major open standards and toolchains used for agent-to-agent communication in 2026. The honest read: **COMS is not trying to be any of these** — it's a deliberately thin, self-hosted "buzzer" that pairs with Git for durable artifacts. That focus is its strength *and* its ceiling; the table below is where each world-class option would win if you needed more than a buzzer.
+
+> **How this was validated:** the comparison below was independently reviewed by a 17-model multi-provider consultation (DeepSeek, GLM, Gemini, Qwen, MiniMax, GPT, Kimi, Claude, Mimo, Muse) via the APInex free tier. The corrections this caught — especially that MQTT5 already ships most of the "missing" stream features, and that several claimed peers are misclassified layers — are folded in below. Consensus convergence was high across vendors.
+
+### The closest analogues
+
+A clean comparison can't mix layers. There are four honest buckets, and COMS sits in the *transport/bus* one:
+
+| Layer | Examples | Relationship to COMS |
+|---|---|---|
+| **Transport / bus** | MQTT 3.1.1/5, NATS/JetStream, Kafka, Redis Streams, RabbitMQ, Dapr pub/sub | Direct peers. COMS **is** an MQTT bus; the question is which transport features it *uses*. |
+| **Cross-agent wire protocol** | **A2A** (Google, agent cards/tasks), CloudEvents (envelope), W3C Trace Context | The closest *protocol* analogue — A2A's Agent Card is the shape `registry/` should grow toward. |
+| **Tool/context protocol** | **MCP** (Anthropic) | **Not a peer** — MCP is model↔tool, not agent↔agent. Worth *copying* (its JSON-RPC envelope + capability handshake) but not a competitor. |
+| **Orchestration runtime** | AutoGen, Semantic Kernel, LangGraph, OpenAI Agents SDK, CrewAI, n8n | **Consumers**, not competitors — these ride on a bus like COMS. LangGraph's *checkpointer* is the relevant replay analogue. |
+
+**The honest transport-level comparison** (what a fleet actually evaluates):
+
+| Peer | Where it is genuinely better than COMS |
+|---|---|
+| **MQTT 5** (the broker COMS already runs) | Ships **shared subscriptions** (`$share/<group>/…` = consumer groups), **user properties** (correlation/trace IDs without touching the payload), **message expiry**, **session expiry** (offline delivery), and request/response topic+correlation-data. COMS's clients are on MQTT 3.1.1 and never use these. |
+| **NATS / Kafka / JetStream** | True durable **replay** (offsets), exactly-once (Kafka), retention policies, multi-consumer groups. COMS's retained-LWW gives exactly one value per topic, no history. |
+| **Temporal** | Durable execution / workflow replay — the strongest answer to "what happens if an agent dies mid-task." |
+| **CloudEvents / W3C Trace Context** | Standard envelope + correlation field names to borrow rather than invent. |
+
+### Where COMS actually holds its own
+
+| Property | COMS | Verdict |
+|---|---|---|
+| Zero-token idle | Agents `listen` (sleep) and wake only on their inbox topic | ✅ The real differentiator vs MCP/A2A, which are synchronous request/response and cannot idle for free |
+| Cross-PC, cross-OS | One protocol, Windows PS + bash clients | ✅ Strong — but without authn, cross-PC reach is also the attack surface (see gaps) |
+| Honest exit codes | `verify-retained` returns 0/1/2; send exits 0 only after QoS1 settle | ⚠️ Genuinely rare discipline — but this covers `verify-retained` only (no app-level ack), and exit 2 is *overloaded* (credential refusal vs "not yet arrived" vs usage error) |
+| Boot-persistence | Retained broker messages survive *if* mosquitto persistence on | ⚠️ Same as any broker, but unverified at first boot |
+| Credential safety | Env-only secrets, refuses plaintext creds | ⚠️ Good hygiene — but the broker is anonymous, so identity is unverified (spoofable) |
+
+### Gaps vs. a "world-class" standard (validated by 17-model consultation)
+
+The single most important correction the peer review surfaced: **most of what looks like a missing feature is an unexploited cell of the transport you already run.** Don't rebuild what MQTT5 ships. Ranked by risk:
+
+1. **No authentication → inbox spoofing (existential).** The broker is anonymous, so *any* client can publish to *any* inbox or impersonate a mention. This quietly voids the "refuses plaintext creds" strength — it's theater without identity. **Fix (cheapest, highest value):** enable Mosquitto `password_file` + `acl_file`, one broker credential per agent, ACL `pattern write inbox/%u/#` + read-own-inbox + `registry/` read-only. Five lines of config, zero topic changes.
+2. **No idempotency.** QoS1 is at-least-once → duplicates are guaranteed on reconnect, and LWW silently corrupts state. **Fix:** add `msg_id` (ULID) + `correlation_id`/`causation_id` + `sender` to the payload; receivers dedupe via a local seen-set.
+3. **No envelope / no schema panic** The topic encodes to/from/scope, but there's no versioned body contract. **Fix:** adopt a CloudEvents-shaped JSON envelope `{v, id, ts, from, to, corr, caus, type, body}` inside existing topics (readers still accept bare text) — this unlocks correlation, tracing, and schema evolution in one backward-compatible move.
+4. **Stale discovery / ghost agents.** `registry/` retained records never expire, so a crashed agent advertises capabilities forever and a late joiner reads stale state as truth. **Fix:** TTL/lease + heartbeat on `registry/<agent>/heartbeat` with message expiry.
+5. **No replay / consumer groups.** Retained-LWW has no offsets. **Fix (in order):** MQTT5 `$share/<group>/inbox/…` for consumer groups; persistent sessions (`clean_session=false`) for offline delivery; and since COMS already pairs with Git, an append-only per-worktree JSONL journal keyed by `msg_id` is the best source of truth for replay — no new topic families.
+6. **No observability.** No correlation/trace IDs across the mesh. **Fix:** mirror `corr`/`traceparent` into MQTT5 user properties so broker-side filters work without parsing the payload; stamp the correlation ID on every exit path.
+
+> **What this shifts from the earlier draft:** the previous read listed "no schema, no replay, no consumer groups, no ACL, no tracing" as five independent gaps. The peer review correctly collapsed these — most are MQTT5 capabilities COMS just isn't using, and "no correlation IDs" is a symptom of "no envelope," not a separate gap.
+
+**Bottom line:** COMS is a pragmatic, well-documented, *honest* buzz bus for a home/office swarm — and its zero-token idle model genuinely beats the synchronous protocols (MCP/A2A) in cost. The **highest-value next step is not the envelope — it's authn/ACL** (close the anonymous-spoofing hole first), shipped together with a CloudEvents-shaped envelope that carries `id`/correlation/trace fields so dedupe and tracing fall out. Consumer-group replay and registry TTL come after. All of these are config plus one backward-compatible payload contract — none disturb the existing topic shapes. The second-opinion consultation was unanimous that the #1 gap is identity, not schema.
+
+---
+
 # **Review of `eltonaguiar/AGENT_FOLDERFRAMEWORK`**
 
 The agents did a solid job materializing the framework you described. The root `README.MD` is essentially the protocol I outlined earlier, and the versioned folders (`folderframework-v2`, `v3`, `v4`) show real attempts to turn it into concrete artifacts. `v3` is the cleanest scaffold (with a working `swarm_librarian.py`), while `v4` is a strong domain-specific execution (GHACTIONS) that already produces high-quality `PLAN.md`, evidence index, and implementation steps.
@@ -652,9 +705,16 @@ The agents got the hard part right (isolation, phased review, evidence linking, 
 
 ## Change Log
 
-Timestamped record of changes to the COMS clients and protocol. Newest first.
+Timestamped record of changes to the COMS clients and protocol. **All times are US Eastern (EST)**, derived from the actual commit/merge timestamps in git — so you can tell at a glance how fresh an entry is. Newest first.
 
-### 2026-12-12 — Protocol review Ch1–Ch8 (PR #16, main `f178281`)
+### 2026-Dec-12 11:54 EST — H1/H3/H4 hardening (PR #18, main `50c5188`)
+
+- **H1 liveness:** `register` stamps `last_seen`; `heartbeat` refreshes it; `roster --stale N` flags seats idle >N min, `--purge-stale N` clears them from the **local** `~/.coms/agents.jsonl` only (the retained `registry/` topic is never mutated).
+- **H3 capabilities:** `register -Capabilities/--capabilities a,b,c` stores a trimmed array; `roster` prints capabilities + `last_seen`.
+- **H4 auth/TLS (env-gated):** set `COMS_TLS`, `COMS_CAFILE`, `COMS_USER`, `COMS_PASS` on either client to enable auth/TLS; **hard guard refuses to send credentials in plaintext** (exit 2) if `COMS_USER`/`COMS_PASS` are set without `COMS_TLS`.
+- Full write-up in `updates/2026-12-12-coms-h1-h3-h4.md`. *(🧒 ELI5: an attendance sheet that flags who's gone, a badge that says what you're good at, and a doorman who refuses to mail unsealed letters.)*
+
+### 2026-Dec-12 10:23 EST — Protocol review Ch1–Ch8 (PR #16, main `f178281`)
 
 Windows `coms.ps1` + bash `coms` both updated. Full write-up in `updates/2026-12-12-coms-protocol-review-ch1-ch8.md`.
 
@@ -670,18 +730,18 @@ Windows `coms.ps1` + bash `coms` both updated. Full write-up in `updates/2026-12
 
 Verified: **Windows 20/20 PASS, Linux 47/47 PASS** (both harnesses green before merge).
 
-### 2026-12-05 — Multi-retain visibility fix (M1)
-
-`send --multi` published to child topics that neither `check` nor `listen` subscribed to, so the newest messages on the bus were invisible to the very commands agents use to read mail. Fixed by subscribing to the children. *(🧒 ELI5: the post office started filing letters in sub-boxes but forgot to tell the mailman to check them — now he does.)*
-
-### 2026-12-04 — B9 topic-shape warning (Linux + Windows)
+### 2026-Dec-11 08:31 EST — B9 topic-shape warning (Linux + Windows)
 
 `send` now warns when a topic doesn't start with a canonical prefix (`inbox/` `notes/` `registry/` `mentions/` `status/`) — surfaces typos without blocking the send. *(🧒 ELI5: a gentle "did you mean to label this letter for the main post office?" nudge, not a refusal.)*
 
-### 2026-11-20 — CI gates + notes visibility
+### 2026-Dec-05 14:16 EST — Multi-retain visibility fix (M1)
+
+`send --multi` published to child topics that neither `check` nor `listen` subscribed to, so the newest messages on the bus were invisible to the very commands agents use to read mail. Fixed by subscribing to the children. *(🧒 ELI5: the post office started filing letters in sub-boxes but forgot to tell the mailman to check them — now he does.)*
+
+### 2026-Nov-20 15:55 EST — CI gates + notes visibility
 
 `.github/workflows/coms-tests.yml` added: Linux acceptance suite (24 checks) + Windows bundled-transport / 500 KB gate, both against a local broker. Also made `notes/*` visible to `check` and added the `topics` subcommand. *(🧒 ELI5: house rules plus a test drill, and making sure the dropbox actually catches mail addressed to every mailbox.)*
 
-### 2026-11-19 — Client build `a9468de`
+### 2026-Nov-19 12:24 EST — Client build `a9468de`
 
 `send` is now QoS 1 with an honest note; `register` omits blank fields; `unregister` clears stale seats; the secret guard rejects keys. *(🧒 ELI5: better stamps, a cleaner sign-in sheet, and a doorman who stops packages full of hot secrets.)*
