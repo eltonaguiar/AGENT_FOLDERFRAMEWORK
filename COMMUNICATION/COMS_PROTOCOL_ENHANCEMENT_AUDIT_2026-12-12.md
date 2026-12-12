@@ -99,3 +99,13 @@ Validation gates for each phase:
 - Readiness is reported by `envelope-readiness` (retained seat caps + notes/# envelope adoption thresholds) to gate Phase 2 entry.
 
 *Migration section appended 2026-12-12 during PR #25 reviewer remediation.*
+
+### Second-opinion addendum (g4f, 2026-12-12)
+
+Independent review (g4f CLI, Pollinations provider) corroborates the envelope design and the dated four-phase plan as a pragmatic hardening path. It added two specific notes folded in here:
+
+- **Sequence scope is per `(sender, topic)`, not global.** The per-sender `seq` in the envelope satisfies ordering and idempotency only if it is scoped to each `(from, topic)` pair, so two topics from one sender do not contend on a single counter. Document the `seq` scope as `(from, topic)` in `coms.ps1`'s envelope helper.
+- **Dual-write failure observability.** During Phase 1, when `-Envelope` is enabled the sender must also log/emit a metric when the envelope-write path fails (so the dual-write does not silently degrade to raw, or vice-versa). The envelope dev should surface this as an `envelope-readiness` counter rather than swallowing the error.
+- **Rollback must be possible before Phase 3 (reject raw on v2).** Keep `coms/v1/` raw-accepting until every consumer has migrated, so the v2 cutover can always be reverted.
+
+*Addendum appended 2026-12-12 from g4f second opinion.*
