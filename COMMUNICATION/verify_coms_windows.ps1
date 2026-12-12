@@ -216,6 +216,59 @@ $g = & $Coms send $probeT "guard probe -- safe fabricated seat" -Retain 2>&1 | O
 $guardExists = ($g -match "refus")
 Record "retain guard on foreign inbox" $(if ($guardExists) { "PASS" } else { "INFO" }) "guard $(if ($guardExists) { 'present' } else { 'ABSENT on this build' }); probe topic will be cleared"
 
+# --------------------- 8. protocol review changes: Ch1/3/4 (2026-12-12)
+Write-Host "`n=== 8. Ch1 send -File settle / Ch3 --dated warn / Ch4 verify-retained ==="
+
+# -- Ch1: `send -File -Retain` must exit 0 AND deliver all bytes. The fix keeps
+#    a minimal QoS1 settle window + os._exit(0) (skips paho's interpreter-shutdown
+#    segfault that masked a successful retained publish as failed). Verify by
+#    read-back, never by exit code alone.
+$ch1T = "status/verify-ch1-$Agent"
+$written += $ch1T
+$ch1Path = [System.IO.Path]::GetTempFileName()
+$ch1Bytes = New-Object byte[] 2048
+for ($i = 0; $i -lt $ch1Bytes.Length; $i++) { $ch1Bytes[$i] = [byte](65 + ($i % 26)) }
+[System.IO.File]::WriteAllBytes($ch1Path, $ch1Bytes)
+$ch1Send = & powershell -NoProfile -ExecutionPolicy Bypass -File $Coms send $ch1T -File $ch1Path -Retain 2>&1 | Out-String
+$ch1Exit = $LASTEXITCODE
+Record "Ch1 send -File -Retain exit 0" $(if ($ch1Exit -eq 0) { "PASS" } else { "FAIL" }) "exit=$ch1Exit"
+Start-Sleep -Milliseconds 500
+$ch1Len = [int](Io-Sub-Len $ch1T 3)
+Record "Ch1 send -File delivers all bytes" $(if ($ch1Len -eq $ch1Bytes.Length) { "PASS" } else { "FAIL" }) "published $ch1Len of $($ch1Bytes.Length) bytes"
+Remove-Item -LiteralPath $ch1Path -ErrorAction SilentlyContinue
+
+# -- Ch4: verify-retained canonical exit model (0=RETAINED,1=MISSING,2=UNKNOWN/wildcard).
+#    Invoked as a child process because the verb calls `exit 0/1/2`; `&` in-process
+#    would terminate this harness.
+$ch4Have = "status/verify-ch4-have-$Agent"
+$written += $ch4Have
+Io-Pub $ch4Have "ch4 probe" -Retain | Out-Null
+Start-Sleep -Milliseconds 500
+$vrOK = & powershell -NoProfile -ExecutionPolicy Bypass -File $Coms verify-retained $ch4Have --wait 3 2>&1 | Out-String
+$vrOKExit = $LASTEXITCODE
+Record "Ch4 verify-retained RETAINED" $(if ($vrOKExit -eq 0 -and $vrOK -match 'RETAINED') { "PASS" } else { "FAIL" }) "exit=$vrOKExit"
+$ch4Miss = "status/verify-ch4-miss-$Agent-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+$vrMiss = & powershell -NoProfile -ExecutionPolicy Bypass -File $Coms verify-retained $ch4Miss --wait 3 2>&1 | Out-String
+$vrMissExit = $LASTEXITCODE
+Record "Ch4 verify-retained MISSING" $(if ($vrMissExit -eq 1 -and $vrMiss -match 'MISSING') { "PASS" } else { "FAIL" }) "exit=$vrMissExit"
+$vrWild = & powershell -NoProfile -ExecutionPolicy Bypass -File $Coms verify-retained "notes/#" 2>&1 | Out-String
+$vrWildExit = $LASTEXITCODE
+Record "Ch4 verify-retained wildcard rejected" $(if ($vrWildExit -eq 2) { "PASS" } else { "FAIL" }) "exit=$vrWildExit"
+
+# -- Ch3: default `check` warns it is scanning ALL of notes/#; --dated suppresses it.
+#    `check` is invoked IN-PROCESS here, so write-warning goes to the warning stream
+#    (stream 3), which 2>&1 does NOT capture - use *>&1 to capture all streams.
+#    NOTE: use -Dated, not --dated, for the in-process call. Under in-process
+#    invocation `& $Coms check ... --dated`, PowerShell binds --dated differently
+#    and it does not reach the check subcommand's $Rest parser (the documented
+#    CLI form works fine from a real shell: powershell -File coms.ps1 check ...).
+$ch3Default = & $Coms check -Agent $Agent *>&1 | Out-String
+$ch3Warn = @($ch3Default | Select-String -Pattern "scanning ALL").Count
+Record "Ch3 default check warns on notes/# scan" $(if ($ch3Warn -gt 0) { "PASS" } else { "FAIL" }) "warnings=$ch3Warn"
+$ch3Dated = & $Coms check -Agent $Agent -Dated *>&1 | Out-String
+$ch3WarnD = @($ch3Dated | Select-String -Pattern "scanning ALL").Count
+Record "Ch3 --dated suppresses notes/# warn" $(if ($ch3WarnD -eq 0) { "PASS" } else { "FAIL" }) "warnings=$ch3WarnD"
+
 # ---------------------------------------------------------------- cleanup
 Write-Host "`n=== cleanup ==="
 foreach ($topic in $written) { Clear-Topic $topic }

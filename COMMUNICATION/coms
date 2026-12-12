@@ -369,12 +369,13 @@ cmd_check() {
   # Non-blocking inbox read: what is on my topics right now, retained plus
   # anything already in flight. This is the verb three separate agents asked for
   # and never got; `listen` alone cannot answer "what arrived while I was away?".
-  local agent="" wait_s=3 notes=1
+  local agent="" wait_s=3 notes=1 dated=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --agent) agent="${2:-}"; shift 2 ;;
       --wait) wait_s="${2:-3}"; shift 2 ;;
       --no-notes) notes=0; shift ;;
+      --dated) dated=1; shift ;;
       *) agent="$1"; shift ;;
     esac
   done
@@ -422,12 +423,20 @@ cmd_check() {
   # payloads (that would bury the inbox output); list topic + size so the caller
   # knows they exist and can read one deliberately. Skip with --no-notes.
   if [[ "$notes" -eq 1 ]]; then
+    # Ch3: scanning all of notes/# is noisy (a full-document bus). Warn on the
+    # default and let --dated narrow/silence it. Keep the default (scan all of
+    # notes/#); a future major-version step may flip the default to --dated-only.
+    if [[ "$dated" -eq 0 ]]; then
+      echo "WARNING: check is scanning ALL of notes/# (full-document bus) - this may be noisy. Use --dated to restrict to dated notes (notes/YYYY-MM-DD/<seat>-<subject>), or --no-notes to skip notes entirely." >&2
+    fi
+    local notes_filter="notes/#"
+    [[ "$dated" -eq 1 ]] && notes_filter="notes/+/#"
     local ntmp ncount
     ntmp="$(mktemp)"
-    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W 3 -t 'notes/#' >"$ntmp" 2>/dev/null || true
+    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" -F '%t|%l' -W 3 -t "$notes_filter" >"$ntmp" 2>/dev/null || true
     ncount="$(sort -u "$ntmp" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [[ "$ncount" -gt 0 ]]; then
-      echo "--- ${ncount} note(s) on notes/# (payloads NOT shown — read one with:)"
+      echo "--- ${ncount} note(s) on ${notes_filter} (payloads NOT shown — read one with:)"
       echo "      COMS note notes/<slug>          # one note, UTF-8 safe"
       sort -u "$ntmp" | sed '/^$/d' | awk -F'|' '{printf "    %-66s %7s B\n", $1, $2}'
     fi
@@ -680,6 +689,58 @@ cmd_note() {
   return 0
 }
 
+cmd_verify_retained() {
+  # Ch4: assert whether a retained payload exists on an exact topic.
+  # Exit codes: 0 = RETAINED, 1 = MISSING (no retained payload), 2 = UNKNOWN
+  # (connection/broker failure / usage / wildcard — MUST NOT be reported as MISSING).
+  local topic="" wait_s=4
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --wait) wait_s="${2:-4}"; shift 2 ;;
+      *) topic="$1"; shift ;;
+    esac
+  done
+  if [[ -z "$topic" ]]; then
+    echo "usage: COMS verify-retained <topic> [--wait <seconds>]" >&2
+    return 2
+  fi
+  # Reject wildcard topics: subscribing '#' or '+' here is meaningless.
+  if [[ "$topic" == *'#'* || "$topic" == *'+'* ]]; then
+    echo "ERROR: verify-retained requires an exact topic (no # or + wildcards): $topic" >&2
+    return 2
+  fi
+  if ! [[ "$wait_s" =~ ^[0-9]+$ ]]; then
+    echo "usage: COMS verify-retained <topic> [--wait <seconds>]" >&2
+    return 2
+  fi
+  (( wait_s < 1 )) && wait_s=1
+  echo "verify-retained ${topic} (wait ${wait_s}s)"
+  # Distinguish a clean "no retained message" wait from a real connection/broker
+  # failure by stderr: mosquitto_sub prints an error on connection failure but is
+  # silent on a clean -W timeout. A no-message timeout (empty stdout AND empty
+  # stderr) is MISSING (exit 1); stderr non-empty is UNKNOWN (exit 2).
+  local out rc errf
+  errf="$(mktemp)"
+  out="$(tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" -t "$topic" --retained-only -C 1 -W "$wait_s" 2>"$errf")"
+  rc=$?
+  if [[ -n "$out" ]]; then
+    rm -f "$errf"
+    echo "RETAINED ($(printf '%s' "$out" | wc -c | tr -d ' ') B)"
+    return 0
+  fi
+  if [[ -s "$errf" && "$(cat "$errf")" != *"Timed out"* ]]; then
+    # Real broker/connection failure -> UNKNOWN (never MISSING). A clean
+    # `Timed out` (stderr exactly that) means the wait window elapsed with no
+    # retained payload -> MISSING below.
+    rm -f "$errf"
+    echo "UNKNOWN: no broker/connection on ${BROKER}:${PORT} (mosquitto_sub exit=$rc)" >&2
+    return 2
+  fi
+  rm -f "$errf"
+  echo "MISSING (no retained payload on ${topic})"
+  return 1
+}
+
 cmd_unregister() {
   # B8: registry/# is retained and never cleared, and ~/.coms/agents.jsonl is
   # append-only, so dead seats accumulate forever. Publishing an empty retained
@@ -782,6 +843,7 @@ main() {
     read) cmd_read "$@" ;;
     note) cmd_note "$@" ;;
     guard) cmd_guard "$@" ;;
+    verify-retained) cmd_verify_retained "$@" ;;
     *) echo "unknown command: $cmd" >&2; cmd_learn; return 2 ;;
   esac
 }
