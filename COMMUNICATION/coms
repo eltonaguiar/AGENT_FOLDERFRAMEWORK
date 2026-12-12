@@ -14,9 +14,9 @@ BROKER="${COMS_BROKER:-192.168.2.52}"
 PORT="${COMS_PORT:-1883}"
 # H4: optional broker auth/TLS from env (anonymous trusted LAN by default). Set
 # COMS_USER/COMS_PASS for credentials and COMS_TLS=1 for TLS (optionally
-# COMS_CAFILE for a custom CA). Secrets come from env ONLY, never files/CLI or
-# the bus. $MQTT_AUTH carries the mosquitto_pub/sub flags appended to every
-# broker invocation below.
+# COMS_CAFILE for a custom CA). Secrets come from env ONLY, never files or the
+# bus. MQTT_AUTH is a bash ARRAY of mosquitto_pub/sub args appended to every
+# broker invocation below (an array avoids quoting/word-split/glob bugs on creds).
 # TLS is enabled ONLY for explicit truthy values (1/true/yes/on, case-insensitive);
 # anything else (0/false/no/unset) means NO TLS. This prevents COMS_TLS=0/false
 # from silently bypassing the plaintext-credential guard below.
@@ -26,13 +26,17 @@ _tls_enabled() {
     *) return 1 ;;
   esac
 }
-MQTT_AUTH=""
+declare -a MQTT_AUTH=()
 if _tls_enabled; then
-  MQTT_AUTH="${MQTT_AUTH} --tls"
-  if [[ -n "${COMS_CAFILE:-}" ]]; then MQTT_AUTH="${MQTT_AUTH} --cafile ${COMS_CAFILE}"; fi
+  MQTT_AUTH+=(--tls)
+  if [[ -n "${COMS_CAFILE:-}" ]]; then MQTT_AUTH+=(--cafile "${COMS_CAFILE}"); fi
 fi
 if [[ -n "${COMS_USER:-}" ]]; then
-  MQTT_AUTH="${MQTT_AUTH} --username ${COMS_USER} --pw ${COMS_PASS:-}"
+  # NOTE: the password still rides on the client's argv (mosquitto_pub/sub
+  # -P/--pw); that is inherent to the mosquitto CLI clients. For argv-free
+  # auth, prefer client certificates (the broker-side plan) over passwords.
+  MQTT_AUTH+=(--username "${COMS_USER}")
+  [[ -n "${COMS_PASS:-}" ]] && MQTT_AUTH+=(--pw "${COMS_PASS}")
 fi
 # R(cred): never send credentials in plaintext over the wire.
 if [[ -n "${COMS_USER:-}" || -n "${COMS_PASS:-}" ]] && ! _tls_enabled; then
@@ -155,7 +159,7 @@ cmd_status() {
     echo "systemd: $(systemctl is-active mosquitto 2>/dev/null || echo unknown) / enabled=$(systemctl is-enabled mosquitto 2>/dev/null || echo unknown)"
   fi
   echo "--- retained status ---"
-  tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t 'status/#' -v --retained-only -W 2 2>/dev/null || true
+  tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t 'status/#' -v --retained-only -W 2 2>/dev/null || true
 }
 
 cmd_roster() {
@@ -177,7 +181,7 @@ cmd_roster() {
   mkdir -p "$(dirname "$LOCAL_REG")"
   local tmp
   tmp="$(mktemp)"
-  tmo 4 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t 'registry/#' -v --retained-only -W 2 >"$tmp" 2>/dev/null || true
+  tmo 4 mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t 'registry/#' -v --retained-only -W 2 >"$tmp" 2>/dev/null || true
   python3 - "$LOCAL_REG" "$tmp" <<'PY'
 import json, sys
 from pathlib import Path
@@ -344,7 +348,7 @@ PY
   # its stderr was dropped — a genuine duplicate was reported as a clean seat.
   # -C 1 asks the client to stop after one message instead.
   local prior
-  prior="$(tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "registry/${HOST}/${WT}/${AGENT}" --retained-only -W 2 -C 1 2>/dev/null)"
+  prior="$(tmo 3 mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t "registry/${HOST}/${WT}/${AGENT}" --retained-only -W 2 -C 1 2>/dev/null)"
   if [[ -n "$prior" ]]; then
     echo "warning: ${INBOX} is already registered (duplicate seat); use a session suffix or COMS unregister --agent ${AGENT}" >&2
   fi
@@ -379,7 +383,7 @@ PY
   # R1: the local row is written above, so an unreachable broker still printed
   # "registered" and the seat existed only on this disk — peers read it as dead
   # and messages addressed to it went nowhere. Fail loudly instead.
-  if ! mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"; then
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t "registry/${HOST}/${WT}/${AGENT}" -r -m "$json"; then
     echo "ERROR: registry publish to ${BROKER}:${PORT} failed — this seat is LOCAL-ONLY; peers will NOT see ${INBOX}" >&2
     return 1
   fi
@@ -420,6 +424,9 @@ heartbeat [--agent <role>] refreshes last_seen locally; roster --stale N flags
 seats idle >N minutes and --purge-stale N clears them from the LOCAL file.
 H4: broker auth/TLS is env-gated. Set COMS_USER/COMS_PASS for credentials and
 COMS_TLS=1 for TLS (optionally COMS_CAFILE); unset = anonymous trusted LAN.
+The password is passed to the mosquitto client via its -P/--pw argv flag (the
+CLI clients expose no argv-free password path); prefer client-cert auth server-side
+if argv-free credentials are required.
 EOF
 }
 
@@ -449,7 +456,7 @@ cmd_listen() {
     # payload. Subscribing to the bare topic therefore missed every multi-retained
     # broadcast (measured 2026-12-05: 4 live on mentions/all/*, listener deaf to
     # all of them). `foo/#` also matches `foo`, so it covers slot + children.
-    mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -v \
+    mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -v \
       -t "${INBOX}/#" \
       -t "inbox/${HOST}/${WT}/all/#" \
       -t "mentions/all/#" || true
@@ -496,7 +503,7 @@ cmd_check() {
   # `mentions/all/<key>` / `inbox/<host>/<wt>/all/<key>`; with the bare topics
   # here, `check` reported "no messages" while 4 broadcasts sat retained on the
   # bus (measured 2026-12-05). `foo/#` matches `foo` too, so nothing is lost.
-  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -v -W "$wait_s" \
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -v -W "$wait_s" \
     -t "${INBOX}/#" \
     -t "inbox/${HOST}/${WT}/all/#" \
     -t "mentions/all/#" > "$tmp" 2>/dev/null || true
@@ -526,7 +533,7 @@ cmd_check() {
     [[ "$dated" -eq 1 ]] && notes_filter="notes/+/#"
     local ntmp ncount
     ntmp="$(mktemp)"
-    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -F '%t|%l' -W 3 -t "$notes_filter" >"$ntmp" 2>/dev/null || true
+    tmo 5 mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -F '%t|%l' -W 3 -t "$notes_filter" >"$ntmp" 2>/dev/null || true
     ncount="$(sort -u "$ntmp" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [[ "$ncount" -gt 0 ]]; then
       echo "--- ${ncount} note(s) on ${notes_filter} (payloads NOT shown — read one with:)"
@@ -561,7 +568,7 @@ cmd_topics() {
   esac
   local tmp rows total
   tmp="$(mktemp)"
-  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -F '%t|%l' -W "$wait_s" -t "$pat" >"$tmp" 2>/dev/null || true
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -F '%t|%l' -W "$wait_s" -t "$pat" >"$tmp" 2>/dev/null || true
   rows="$(sort -u "$tmp" | sed '/^$/d')"
   rm -f "$tmp"
   total="$(printf '%s\n' "$rows" | sed '/^$/d' | wc -l | tr -d ' ')"
@@ -702,10 +709,10 @@ cmd_send() {
   local args=(-q 1)
   [[ $retain -eq 1 ]] && args+=(-r)
   if [[ -n "$file" ]]; then
-    mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH "${args[@]}" -t "$resolved" -f "$file" 2>/dev/null
+    mosquitto_pub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" "${args[@]}" -t "$resolved" -f "$file" 2>/dev/null
     local rc=$?
   else
-    mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH "${args[@]}" -t "$resolved" -m "$msg" 2>/dev/null
+    mosquitto_pub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" "${args[@]}" -t "$resolved" -m "$msg" 2>/dev/null
     local rc=$?
   fi
   if [[ $rc -ne 0 ]]; then
@@ -739,7 +746,7 @@ cmd_read() {
   local resolved
   resolved="$(resolve_topic "$topic")"
   echo "reading retained subtopics ${resolved}/# (wait ${wait_s}s)"
-  tmo "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
+  tmo "$wait_s" mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t "${resolved}/#" -v --retained-only -W "$wait_s" 2>/dev/null
 }
 
 cmd_note() {
@@ -767,7 +774,7 @@ cmd_note() {
   local resolved tmp bytes
   resolved="$(resolve_topic "$topic")"
   tmp="$(mktemp)"
-  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "$resolved" \
+  tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t "$resolved" \
     -C 1 -W "$wait_s" -N -F '%p' >"$tmp" 2>/dev/null || true
   bytes="$(wc -c <"$tmp" | tr -d ' ')"
   if [[ "$bytes" -eq 0 ]]; then
@@ -814,7 +821,7 @@ cmd_verify_retained() {
   # stderr) is MISSING (exit 1); stderr non-empty is UNKNOWN (exit 2).
   local out rc errf
   errf="$(mktemp)"
-  out="$(tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "$topic" --retained-only -C 1 -W "$wait_s" 2>"$errf")"
+  out="$(tmo $((wait_s + 2)) mosquitto_sub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t "$topic" --retained-only -C 1 -W "$wait_s" 2>"$errf")"
   rc=$?
   if [[ -n "$out" ]]; then
     rm -f "$errf"
@@ -847,7 +854,7 @@ cmd_heartbeat() {
   done
   local now
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH -t "status/$(hostname)" -m "alive ${now}" -q 1 2>/dev/null || true
+  mosquitto_pub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -t "status/$(hostname)" -m "alive ${now}" -q 1 2>/dev/null || true
   if [[ -n "$agent" ]]; then
     identity "$agent"
     if [[ -f "$LOCAL_REG" ]]; then
@@ -894,7 +901,7 @@ cmd_unregister() {
     return 2
   fi
   identity "$agent"
-  if ! mosquitto_pub -h "$BROKER" -p "$PORT" $MQTT_AUTH -q 1 -r -t "registry/${HOST}/${WT}/${AGENT}" -m ''; then
+  if ! mosquitto_pub -h "$BROKER" -p "$PORT" "${MQTT_AUTH[@]}" -q 1 -r -t "registry/${HOST}/${WT}/${AGENT}" -m ''; then
     echo "ERROR: could not clear registry/${HOST}/${WT}/${AGENT} (broker ${BROKER}:${PORT} unreachable?) — the seat is still advertised" >&2
     return 1
   fi
