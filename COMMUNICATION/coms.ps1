@@ -19,6 +19,7 @@ param(
   [switch]$Force,
   [string]$WorktreeName = "",
   [switch]$NoNotes,
+  [switch]$Dated,
   [string]$File = "",
   [string]$Key = "",
   [switch]$Multi,
@@ -93,7 +94,13 @@ function Publish([string]$T, [string]$M, [switch]$Retain, [string]$Path) {
   # 32767 characters, which is why the 500 KB test could only ever SKIP here.
   # -Path publishes the file's bytes through the same paho transport.
   if ($Path) {
-    python -c "import sys, pathlib, paho.mqtt.client as mqtt; b=pathlib.Path(sys.argv[4]).read_bytes(); c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2); c.connect(sys.argv[1], int(sys.argv[2]), 60); c.publish(sys.argv[3], b, qos=1, $r).wait_for_publish(30); c.disconnect()" $Broker $Port $T $Path
+    # Ch1: keep a minimal QoS 1 settle window instead of the full 30s
+    # wait_for_publish, then flush + os._exit(0). The os._exit(0) skips paho's
+    # interpreter-shutdown segfault (python 3.14 + paho, exit 139) that was
+    # masking a SUCCESSFUL retained publish as "failed". We do NOT fire-and-forget:
+    # the short loop lets the QoS1 ack land before exit. Verify delivery by
+    # read-back (verify-retained / subscriber), never by exit code alone.
+    python -c "import sys, os, time, pathlib, paho.mqtt.client as mqtt; b=pathlib.Path(sys.argv[4]).read_bytes(); c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2); c.connect(sys.argv[1], int(sys.argv[2]), 60); c.publish(sys.argv[3], b, qos=1, $r); c.loop_start(); time.sleep(1); c.loop_stop(); c.disconnect(); sys.stdout.flush(); os._exit(0)" $Broker $Port $T $Path
     return
   }
   # Windows PowerShell 5.1 mangles a string passed to a native exe as argv:
@@ -103,7 +110,8 @@ function Publish([string]$T, [string]$M, [switch]$Retain, [string]$Path) {
   $payload = if ($null -ne $M) { $M } else { "" }
   $pf = [System.IO.Path]::GetTempFileName()
   [System.IO.File]::WriteAllText($pf, $payload, (New-Object System.Text.UTF8Encoding($false)))
-  python -c "import sys, pathlib, paho.mqtt.client as mqtt; p=pathlib.Path(sys.argv[4]).read_text(encoding='utf-8'); c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2); c.connect(sys.argv[1], int(sys.argv[2]), 60); c.publish(sys.argv[3], p, qos=1, $r).wait_for_publish(10); c.disconnect()" $Broker $Port $T $pf
+  # Ch1 (message path): same minimal settle window + os._exit(0) as the -File path.
+  python -c "import sys, os, time, pathlib, paho.mqtt.client as mqtt; p=pathlib.Path(sys.argv[4]).read_text(encoding='utf-8'); c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2); c.connect(sys.argv[1], int(sys.argv[2]), 60); c.publish(sys.argv[3], p, qos=1, $r); c.loop_start(); time.sleep(1); c.loop_stop(); c.disconnect(); sys.stdout.flush(); os._exit(0)" $Broker $Port $T $pf
   Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue
 }
 function Test-Secret([string]$Text) {
@@ -158,6 +166,16 @@ Inbox: inbox/<host>/<worktree>/<agent>
 This folder: inbox/$(HostName)/$(Worktree)/<agent>
 Register here: powershell -File $env:USERPROFILE\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1 register -Agent <role>
 Do not reinstall the broker. Do not put secrets on the bus.
+Ch2: agents.jsonl is a HISTORICAL registry (registered seats), not a live count of
+connected agents. roster merges registry rows with retained registry/ topics; a row's
+presence does not mean the agent is currently listening. Check status/<host> or hear a
+heartbeat for liveness. "31 registered" describes the registry size, not the bus
+population, which varies.
+Ch5/7: mentions/all and inbox/<...>/all are last-writer-wins - each retained topic
+holds exactly ONE payload, so later writes overwrite earlier ones. For durable history
+use dated notes (notes/YYYY-MM-DD/<seat>-<subject>) or send -Multi (unique child
+topics). Retained is not permanent: it only survives until a subscriber attaches and a
+newer retained payload overwrites it; it is not a durable log.
 "@
   }
   "register" {
@@ -446,6 +464,8 @@ $subs
         $wait = [int]$Rest[$i]; $i++
       } elseif ($Rest[$i] -eq '--no-notes') {
         $NoNotes = $true; $i++
+      } elseif ($Rest[$i] -eq '--dated' -or $Rest[$i] -eq '--Dated') {
+        $Dated = $true; $i++
       } else { $i++ }
     }
     # tolerate `check -Agent role 3` where the bare number binds to Topic
@@ -466,6 +486,12 @@ $subs
         "inbox/$hn/$wt/all/#",
         "mentions/all/#"
       ) }
+    # Ch8 verifier assertion: `check -Agent <role>` (no -Topic) MUST subscribe inbox +
+    # all + mentions. If the else-branch above ever loses one, this guard fails fast
+    # instead of silently checking a subset.
+    if (-not $Topic -and $topics.Count -ne 3) {
+      Write-Error "assert failure: check -Agent must subscribe inbox + all + mentions (got $($topics.Count) topics)"; exit 2
+    }
     Write-Output ("checking " + ($topics -join ", ") + " for ${wait}s [seat source: " + $script:WtSource + "]")
     $subs = ($topics | ForEach-Object { "c.subscribe('$_')" }) -join "`n"
     python -c @"
@@ -484,6 +510,17 @@ c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
     # Print an INDEX (topic + size), not the payloads, so the inbox output stays
     # readable. Suppress with -NoNotes / --no-notes.
     if (-not $NoNotes) {
+      # Ch3: scanning all of notes/# is noisy (a full-document bus). Warn on the
+      # default and let --dated (or -NoNotes) narrow/silence it. Keep the default
+      # behavior (scan all of notes/#) but make the warning loud; a future
+      # major-version step may flip the default to --dated-only.
+      if (-not $Dated) {
+        Write-Warning "check is scanning ALL of notes/# (full-document bus) - this may be noisy. Use --dated to restrict to dated notes (notes/YYYY-MM-DD/<seat>-<subject>), or -NoNotes to skip notes entirely."
+      }
+      # notes/+/# is the dated-note shape (notes/<YYYY-MM-DD>/<seat>-<subject>).
+      # MQTT only has + and # wildcards; a literal "????" pattern would match
+      # nothing, so we use + for the date level.
+      $notesFilter = if ($Dated) { "notes/+/#" } else { "notes/#" }
       $notesPy = @"
 import time, paho.mqtt.client as mqtt
 hits = {}
@@ -492,12 +529,12 @@ def on_message(cl, u, msg):
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_message
 c.connect('$Broker', $Port, 60)
-c.subscribe('notes/#')
+c.subscribe('$notesFilter')
 c.loop_start(); time.sleep(3); c.loop_stop(); c.disconnect()
 if not hits:
     print('--- no notes/* topics')
 else:
-    print(f'--- {len(hits)} note(s) on notes/# ({sum(hits.values())} B) - payloads NOT shown')
+    print(f'--- {len(hits)} note(s) on $notesFilter ({sum(hits.values())} B) - payloads NOT shown')
     print('      read one with: mosquitto_sub -h $Broker -t notes/<slug> -W 2')
     for t in sorted(hits):
         print(f'    {t:<66} {hits[t]:7d} B')
@@ -548,6 +585,10 @@ else:
 "@
   }
   "unregister" {
+    # Ch6: PowerShell drops empty-string args to native exes, so the empty retained
+    # payload below relies on the Publish -Path empty-file path, not on passing "".
+    # DO NOT "fix" this back to a quoted empty arg - it would send a non-empty
+    # payload and re-register a tombstone. This is the "do not revert sentinel".
     if (-not $Agent) { Write-Error "unregister -Agent <role> is required"; exit 2 }
     $hostName = HostName; $wt = Worktree; $role = Slug $Agent
     Publish "registry/$hostName/$wt/$role" "" -Retain
@@ -598,8 +639,53 @@ sys.stdout.write('
 ' % (len(got[0]), topic))
 "@
   }
+  "verify-retained" {
+    # Ch4: assert whether a retained payload exists on an exact topic.
+    # Exit codes: 0 = RETAINED, 1 = MISSING (no retained payload), 2 = UNKNOWN
+    # (connection/broker failure - MUST NOT be reported as MISSING).
+    if (-not $Topic) { Write-Error "usage: coms.ps1 verify-retained <topic> [--wait N]"; exit 2 }
+    # Reject wildcard topics: subscribing '#' or '+' here is meaningless.
+    if ($Topic -match '[#+]') { Write-Error "verify-retained requires an exact topic (no # or + wildcards): $Topic"; exit 2 }
+    $wait = 4
+    $i = 0
+    while ($i -lt $Rest.Count) {
+      if ($Rest[$i] -eq '--wait' -and ($i + 1) -lt $Rest.Count -and $Rest[$i + 1] -match '^\d+$') { $wait = [int]$Rest[$i + 1]; $i += 2 }
+      else { $i++ }
+    }
+    if ($wait -lt 1) { $wait = 1 }
+    $resolved = Resolve-Topic $Topic
+    Write-Output "verify-retained $resolved (wait ${wait}s)"
+    $env:COMS_VERIFY_TOPIC = $resolved
+    $env:COMS_VERIFY_WAIT = "$wait"
+    python -c @"
+import os, sys, time, socket
+import paho.mqtt.client as mqtt
+topic = os.environ['COMS_VERIFY_TOPIC']
+wait = int(os.environ['COMS_VERIFY_WAIT'])
+got = []
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+c.on_message = lambda cl, u, m: got.append(m.payload)
+try:
+    c.connect('$Broker', $Port, 60)
+except Exception as e:
+    sys.stderr.write('UNKNOWN: connection failure: %s\n' % e)
+    sys.exit(2)
+c.subscribe(topic, qos=1)
+c.loop_start(); time.sleep(wait); c.loop_stop()
+try:
+    c.disconnect()
+except Exception:
+    pass
+if not got:
+    print('MISSING (no retained payload on ' + topic + ')')
+    sys.exit(1)
+print('RETAINED (' + str(len(got[0])) + ' B)')
+sys.exit(0)
+"@
+    exit $LASTEXITCODE
+  }
   "prompt" {
     Get-Content -Raw (Join-Path (Split-Path $PSCommandPath) "AGENT_REGISTER_PROMPT.md")
   }
-  default { Write-Output "commands: learn, register -Agent <role> [-Todo .. -Done ..], roster, heartbeat, send <topic> <message>, guard [files], listen -Agent <role>, check -Agent <role> [-NoNotes], topics [pattern] [-Wait N], unregister -Agent <role>" }
+  default { Write-Output "commands: learn, register -Agent <role> [-Todo .. -Done ..], roster, heartbeat, send <topic> <message> [-Retain] [-File <path>], guard [files], listen -Agent <role>, check -Agent <role> [-NoNotes] [--dated], verify-retained <topic> [--wait N], topics [pattern] [--wait N], note <topic>, unregister -Agent <role>" }
 }

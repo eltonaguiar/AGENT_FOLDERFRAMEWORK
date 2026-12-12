@@ -90,13 +90,17 @@ else
   fail 'hint names the real wildcards' "$(printf '%s' "$err" | head -1)"
 fi
 
-NOTE="notes/ci-probe-$RANDOM"
+# B5 wildcard check: publish under a scoped subtree so the `+` wildcard matches a
+# tiny set, not the whole busy `notes/+` namespace (~74k retained messages on the
+# shared broker, which cannot all be drained within `--wait 3`). The guard's job is
+# to allow `+`/`#` while rejecting `*`; a scoped `+` exercises that identically.
+NOTE="notes/b5/$RANDOM"
 WROTE+=("$NOTE")
 bash "$COMS" send --retain "$NOTE" 'ci probe payload' >/dev/null 2>&1
-listing="$(bash "$COMS" topics 'notes/+' --wait 3 2>&1)"
+listing="$(bash "$COMS" topics 'notes/b5/+' --wait 3 2>&1)"
 case "$listing" in
   *"$NOTE"*) pass "correct wildcard still finds notes" "$NOTE listed" ;;
-  *) fail "correct wildcard still finds notes" "$NOTE missing from notes/+" ;;
+  *) fail "correct wildcard still finds notes" "$NOTE missing from notes/b5/+" ;;
 esac
 
 # ----------------------------------------------------- 3. B3 retain guard
@@ -309,6 +313,55 @@ print(n)
 PY
 )"
 expect_eq 'R7 decoy row survives unregister' 1 "$survived"
+
+# ------------------------------- 11. protocol review changes: Ch1/3/4
+printf '\n=== 11. Ch1/3/4 (protocol review 2026-12-12) ===\n'
+
+# Ch1: `send --retain --file` delivers all bytes. The Windows Ch1 fix (settle
+# window + os._exit(0)) is paho-specific; on Linux the bash client publishes via
+# mosquitto_pub, so this asserts the shared guarantee: verify by read-back, never
+# by exit code alone.
+CH1T="status/ci-ch1-$RANDOM"
+WROTE+=("$CH1T")
+CH1F="$WORK/ch1.bin"
+head -c 4096 /dev/urandom > "$CH1F"
+CH1L="$(wc -c < "$CH1F" | tr -d ' ')"
+bash "$COMS" send --retain --file "$CH1F" "$CH1T" >/dev/null 2>&1
+expect_exit 'Ch1 send -File -Retain exit 0' 0 $?
+got1="$(sub -t "$CH1T" --retained-only -W 3 -F '%l' | head -1 | tr -d '\r\n ')"
+expect_eq 'Ch1 send -File delivers all bytes' "$CH1L" "$got1" 'bytes='
+
+# Ch3: default `check` warns it is scanning ALL of notes/#; --dated suppresses.
+# NOTE: do NOT grep -q a large check output under `set -o pipefail` — matching
+# early closes the pipe and SIGPIPE kills `printf`, so the pipeline returns 141.
+# The `case` idiom below avoids pipes entirely and is the repo standard.
+ch3def="$(bash "$COMS" check --agent ci-agent --wait 2 2>&1)"
+case "$ch3def" in
+  *'scanning ALL'*) pass 'Ch3 default check warns on notes/# scan' 'scanning ALL present' ;;
+  *) fail 'Ch3 default check warns on notes/# scan' 'no warning in output' ;;
+esac
+ch3dat="$(bash "$COMS" check --agent ci-agent --dated --wait 2 2>&1)"
+case "$ch3dat" in
+  *'scanning ALL'*) fail 'Ch3 --dated suppresses notes/# warn' 'warning still present' ;;
+  *) pass 'Ch3 --dated suppresses notes/# warn' 'no scanning-ALL warning' ;;
+esac
+case "$ch3dat" in
+  *'on notes/+/#'*) pass 'Ch3 --dated filters to notes/+/#' 'notes/+/# filter' ;;
+  *) fail 'Ch3 --dated filters to notes/+/#' 'dated filter missing from output' ;;
+esac
+
+# Ch4: verify-retained canonical exit model (0=RETAINED,1=MISSING,2=UNKNOWN/wildcard).
+CH4T="status/ci-ch4-$RANDOM"
+WROTE+=("$CH4T")
+pub -r -t "$CH4T" -m 'ch4 probe'
+sleep 0.5
+bash "$COMS" verify-retained "$CH4T" --wait 3 >/dev/null 2>&1
+expect_exit 'Ch4 verify-retained RETAINED' 0 $?
+MISS="status/ci-ch4-miss-$RANDOM"
+bash "$COMS" verify-retained "$MISS" --wait 3 >/dev/null 2>&1
+expect_exit 'Ch4 verify-retained MISSING' 1 $?
+bash "$COMS" verify-retained 'notes/#' >/dev/null 2>&1
+expect_exit 'Ch4 verify-retained wildcard rejected' 2 $?
 
 # ------------------------------------------------------------- summary
 printf '\n=== summary ===\n'
