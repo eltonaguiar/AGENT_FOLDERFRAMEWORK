@@ -25,6 +25,11 @@ fi
 if [[ -n "${COMS_USER:-}" ]]; then
   MQTT_AUTH="${MQTT_AUTH} --username ${COMS_USER} --pw ${COMS_PASS:-}"
 fi
+# R(cred): never send credentials in plaintext over the wire.
+if [[ -n "${COMS_USER:-}" || -n "${COMS_PASS:-}" ]] && [[ -z "${COMS_TLS:-}" ]]; then
+  echo "ERROR: COMS_USER/COMS_PASS require COMS_TLS=1; refusing to send credentials in plaintext" >&2
+  exit 2
+fi
 REPO_URL="https://github.com/eltonaguiar/AGENT_FOLDERFRAMEWORK"
 LOCAL_REG="${HOME}/.coms/agents.jsonl"
 FRAMEWORK="${COMS_FRAMEWORK:-/home/eaguiar2015/AGENT_FOLDERFRAMEWORK}"

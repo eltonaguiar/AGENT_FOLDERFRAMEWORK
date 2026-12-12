@@ -53,6 +53,18 @@ be mid-conversation on the same topic.
 - `roster --purge-stale N` — *remove* idle seats from the local `agents.jsonl`.
   This only edits the local file; it never touches the retained `registry/` topic.
   It is the safe cleanup boundary for dead seats.
+- **`unregister --agent <role>` is the *broker-level* counterpart.** It publishes an
+  **empty retained payload** to `registry/<host>/<wt>/<agent>`, which is the standard
+  MQTT way to delete a retained entry — the stale seat stops being advertised to the
+  whole fleet. Use `unregister` when a seat is *permanently gone* (agent retired);
+  use `--purge-stale` only for a local, cosmetic cleanup of idle seats you still hold.
+
+### Auth/TLS
+- Credentials come from the environment only (`COMS_USER`/`COMS_PASS`).
+- **Hard guard:** if `COMS_USER` or `COMS_PASS` is set you `COMS_TLS` is **not**,
+  the client refuses to run (exit 2). This prevents leaking credentials in
+  plaintext over the anonymous broker. Do not work around it — set `COMS_TLS=1`
+  (and `COMS_CAFILE` if you use a custom CA) when you use creds.
 
 ### Broker retained notes (space reclaim)
 - MQTT retain is **last-writer-wins per topic**. A topic is a status board, not an

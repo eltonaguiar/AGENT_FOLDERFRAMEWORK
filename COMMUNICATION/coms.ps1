@@ -173,6 +173,12 @@ def _auth(__c):
         __c.username_pw_set(_os.environ['COMS_USER'], _os.environ.get('COMS_PASS', ''))
 '@
 
+# R(cred): never send credentials in plaintext over the wire.
+if (($env:COMS_USER -or $env:COMS_PASS) -and -not $env:COMS_TLS) {
+  [Console]::Error.WriteLine("ERROR: COMS_USER/COMS_PASS require COMS_TLS=1; refusing to send credentials in plaintext")
+  exit 2
+}
+
 if ($Command -eq "register" -and $Rest.Count -gt 0) {
   $i = 0
   while ($i -lt $Rest.Count) {
