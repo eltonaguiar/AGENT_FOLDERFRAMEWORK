@@ -1,4 +1,4 @@
-# Windows COMS. Same protocol as Linux `COMS`.
+﻿# Windows COMS. Same protocol as Linux `COMS`.
 #   powershell -File %USERPROFILE%\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1 learn
 #   powershell -File %USERPROFILE%\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1 register -Agent claude
 #   powershell -File %USERPROFILE%\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1 roster
@@ -794,13 +794,10 @@ c.connect('$Broker', $Port, 60)
 c.subscribe(topic, qos=1)
 c.loop_start(); time.sleep($wait); c.loop_stop(); c.disconnect()
 if not got:
-    sys.stderr.write('no message on ' + topic + ' in ${wait}s
-')
+    sys.stderr.write('no message on ' + topic + ' in ${wait}s\n')
     sys.exit(1)
 sys.stdout.write(got[0].decode('utf-8', 'replace'))
-sys.stdout.write('
---- %d B from %s
-' % (len(got[0]), topic))
+sys.stdout.write('\n--- %d B from %s\n' % (len(got[0]), topic))
 "@
   }
   "verify-retained" {
