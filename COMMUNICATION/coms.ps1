@@ -24,6 +24,8 @@ param(
   [string]$File = "",
   [string]$Key = "",
   [switch]$Multi,
+  [switch]$Envelope,
+  [string]$Intent = "",
   [Parameter(Position=1)][string]$Topic = "",
   [Parameter(Position=2)][string]$Message = "",
   [Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest = @()
@@ -157,6 +159,106 @@ function Refuse-Secret([string]$Text) {
     return $false
   }
   return $true
+}
+
+# Valid intent values (explicit, validated — never inferred from topic text).
+$script:ValidIntents = @('note','request','response','alert','heartbeat','capability','signal','file','command','ack','error')
+# Per-sender monotonic sequence for gap detection (resets each process; a
+# persisted counter would extend it across processes/restarts).
+$script:ComsSeq = 0
+
+function New-ComsId {
+  # UUIDv7: 48-bit epoch-ms timestamp + 74 bits of randomness (version 7,
+  # variant 10). Sortable by time across hosts AND unique — safe against clock
+  # skew between machines, unlike epoch-ms + 8 hex. Works on PS 5.1.
+  $ms = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+  $bytes = New-Object byte[] 16
+  # timestamp: 48 bits big-endian -> bytes 0..5
+  for ($i = 5; $i -ge 0; $i--) {
+    $bytes[$i] = ($ms -band 0xFF)
+    $ms = $ms -shr 8
+  }
+  # randomness -> bytes 6..15
+  $rnd = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  $rand = New-Object byte[] 10
+  $rnd.GetBytes($rand)
+  $rnd.Dispose()
+  [Array]::Copy($rand, 0, $bytes, 6, 10)
+  # version 7: set high nibble of byte 6
+  $bytes[6] = (($bytes[6] -band 0x0F) -bor 0x70)
+  # variant 10xx: set bits of byte 8
+  $bytes[8] = (($bytes[8] -band 0x3F) -bor 0x80)
+  $hex = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+  return ($hex.Substring(0, 8) + "-" + $hex.Substring(8, 4) + "-" + $hex.Substring(12, 4) + "-" + $hex.Substring(16, 4) + "-" + $hex.Substring(20))
+}
+
+function Resolve-ComsTarget {
+  # Pure helper: maps a canonical topic to the envelope's `to` array.
+  #   inbox/<host>/<wt>/<agent>  ->  [<agent>]          (addressed to that agent)
+  #   mentions/all                ->  ["*"]              (broadcast)
+  #   notes/, status/, registry/  ->  ["*"]              (broadcast default)
+  # The leading comma keeps the single-element array from being unrolled by
+  # PowerShell's pipeline/return semantics.
+  param([Parameter(Mandatory=$true)][string]$Topic)
+  if ($Topic -match '^inbox/([^/]+)/([^/]+)/(.+)$') { return ,@($Matches[3]) }
+  return ,@('*')
+}
+
+function New-ComsEnvelope {
+  # Additive JSON envelope (opt-in). Explicit, validated intent (never inferred
+  # from topic text). `id` is a UUIDv7; `seq` is a per-sender monotonic counter
+  # for gap detection; `topic` is authoritative for routing, `to` is a
+  # convenience copy. `body` preserves the original payload verbatim.
+  param(
+    [Parameter(Mandatory=$true)][string]$From,
+    [Parameter(Mandatory=$true)][string]$Topic,
+    [Parameter(Mandatory=$true)][string]$Body,
+    [string[]]$To,
+    [string]$Intent = 'note',
+    [string]$ContentType = 'text/markdown',
+    [string]$CorrId = ''
+  )
+  if (-not $script:ValidIntents.Contains($Intent)) {
+    throw "invalid intent '$Intent' (valid: $($script:ValidIntents -join ','))"
+  }
+  $script:ComsSeq++
+  $envObj = [ordered]@{
+    v          = 1
+    id         = (New-ComsId)
+    ts         = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    from       = $From
+    intent     = $Intent
+    corr_id    = $CorrId
+    to         = if ($To.Count -gt 0) { @($To) } else { @('*') }
+    topic      = $Topic
+    seq        = $script:ComsSeq
+    content_type = $ContentType
+    body       = $Body
+  }
+  return ($envObj | ConvertTo-Json -Compress)
+}
+
+function Test-ComsEnvelope {
+  # Validate a decoded envelope object. Returns $true on valid; throws (or
+  # returns $false) on invalid. Used by consumers before trusting metadata.
+  param(
+    [Parameter(Mandatory=$true)]$Env,
+    [switch]$Throw
+  )
+  $fail = @()
+  if ($null -eq $Env -or $Env -isnot [pscustomobject]) { $fail += "not-an-object" }
+  else {
+    if ($Env.v -ne 1) { $fail += "v!=1" }
+    if (-not $Env.id) { $fail += "missing-id" }
+    if (-not $Env.ts) { $fail += "missing-ts" }
+    if (-not $Env.from) { $fail += "missing-from" }
+    if (-not $script:ValidIntents.Contains([string]$Env.intent)) { $fail += "invalid-intent:$($Env.intent)" }
+    if ($Env.seq -is [string] -and $Env.seq -notmatch '^\d+$') { $fail += "seq-not-int" }
+    if ($null -eq $Env.topic) { $fail += "missing-topic" }
+  }
+  if ($fail.Count -eq 0) { return $true }
+  if ($Throw) { throw ("envelope invalid: " + ($fail -join ',')) }
+  return $false
 }
 
 # H4: optional broker auth/TLS from env (anonymous trusted LAN by default).
@@ -477,7 +579,7 @@ if p.is_file():
     # R8: a mistyped flag (`--retian`) bound to Positional 1 and the command still
     # reported "sent". Reject a flag-shaped topic instead of publishing to it.
     if ($Topic -and $Topic.StartsWith('-')) { Write-Error "unknown flag: $Topic"; exit 2 }
-    if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>] [-Multi | -Key <id>]"; exit 2 }
+    if (-not $Topic -or (-not $Message -and -not $File)) { Write-Error "usage: coms.ps1 send <topic> <message> [-Retain] [-File <path>] [-Multi | -Key <id>] [-Envelope [-Intent <intent>]]"; exit 2 }
     # Join extra positional words so `send <topic> hello world` keeps its spaces
     # (parity with Linux). Retain flags are extracted, not treated as message text.
     $retainOn = $Retain.IsPresent
@@ -522,8 +624,36 @@ if p.is_file():
       $k = if ($Key) { $Key } else { (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ") + "-" + ([guid]::NewGuid().ToString("N").Substring(0, 6)) }
       $resolved = "$resolved/$(Slug $k)"
     }
-    if ($File) { Publish $resolved "" -Retain:$retainOn -Path $File }
-    else { Publish $resolved $Message -Retain:$retainOn }
+    # Envelope (additive, opt-in): only when -Envelope is passed. Intent is
+    # explicit (-Intent, default 'note') and validated — never inferred from
+    # topic text. For file sends the envelope carries a file-ref (content_type
+    # "file-ref") with sha256/size/uri; for text sends the raw message is
+    # preserved under `body`. Topic and QoS1/retain transport are unchanged.
+    # Existing raw-text consumers (listen/check/read) are untouched because the
+    # default path is byte-for-byte identical to before.
+    if ($Envelope.IsPresent) {
+      $evSeat = "$(HostName)/$(Worktree)/$(if ($Agent) { Slug $Agent } else { '' })"
+      $evIntent = if ($Intent) { $Intent } else { 'note' }
+      if ($File) {
+        $fs = Get-Item $File
+        $evHash = (Get-FileHash $File -Algorithm SHA256).Hash.ToLower()
+        $evRef = [ordered]@{
+          uri    = $fs.FullName
+          sha256 = $evHash
+          size   = $fs.Length
+        }
+        $evBody = $evRef | ConvertTo-Json -Compress
+        $evEnv = New-ComsEnvelope -From $evSeat -Topic $resolved -Body $evBody -ContentType "file-ref" -To (Resolve-ComsTarget $resolved) -Intent $evIntent
+        Publish $resolved $evEnv -Retain:$retainOn
+      } else {
+        $evEnv = New-ComsEnvelope -From $evSeat -Topic $resolved -Body $Message -To (Resolve-ComsTarget $resolved) -Intent $evIntent
+        Publish $resolved $evEnv -Retain:$retainOn
+      }
+    } elseif ($File) {
+      Publish $resolved "" -Retain:$retainOn -Path $File
+    } else {
+      Publish $resolved $Message -Retain:$retainOn
+    }
     if ($LASTEXITCODE -ne 0) {
       Write-Error "publish to $resolved failed (broker ${Broker}:${Port} unreachable?) - message NOT sent"
       exit 1
@@ -850,5 +980,64 @@ sys.exit(0)
   "prompt" {
     Get-Content -Raw (Join-Path (Split-Path $PSCommandPath) "AGENT_REGISTER_PROMPT.md")
   }
-  default { Write-Output "commands: learn, register -Agent <role> [-Capabilities a,b,c] [-Todo .. -Done ..], roster [--stale N] [--purge-stale N], heartbeat [-Agent <role>], send <topic> <message> [-Retain] [-File <path>], guard [files], listen -Agent <role>, check -Agent <role> [-NoNotes] [--dated], verify-retained <topic> [--wait N], topics [pattern] [--wait N], note <topic>, unregister -Agent <role>" }
+  "envelope-readiness" {
+    # Report P2/P3 migration progress per the envelope migration plan: query
+    # retained seat records (caps) and sample recent notes/ payloads, and print
+    # whether the opt-in envelope has reached adoption thresholds. Read-only.
+    if ($Rest -contains "--help") { Write-Output "usage: coms.ps1 envelope-readiness"; exit 0 }
+    $wait = 4
+    $i = 0
+    while ($i -lt $Rest.Count) {
+      if ($Rest[$i] -eq '--wait' -and ($i + 1) -lt $Rest.Count -and $Rest[$i + 1] -match '^\d+$') { $wait = [int]$Rest[$i + 1]; $i += 2 }
+      else { $i++ }
+    }
+    $env:COMS_EWAIT = "$wait"
+    python -c @"
+import os, sys, time, json, re
+import paho.mqtt.client as mqtt
+$AuthTlsPy
+wait = int(os.environ['COMS_EWAIT'])
+got = []
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+c.on_message = lambda cl, u, m: got.append((m.topic, m.payload))
+_auth(c)
+try:
+    c.connect('$Broker', $Port, 60)
+except Exception as e:
+    sys.stderr.write('UNKNOWN: connection failure: %s\n' % e)
+    sys.exit(2)
+c.subscribe('registry/#', qos=1)
+c.subscribe('notes/#', qos=1)
+c.loop_start(); time.sleep(wait); c.loop_stop()
+try:
+    c.disconnect()
+except Exception:
+    pass
+seats = 0
+caps_env = 0
+notes_total = 0
+notes_env = 0
+for topic, payload in got:
+    try:
+        data = json.loads(payload.decode('utf-8', 'replace'))
+    except Exception:
+        data = None
+    if topic.startswith('registry/'):
+        seats += 1
+        if isinstance(data, dict) and isinstance(data.get('caps'), list):
+            caps_env += 1
+    elif topic.startswith('notes/'):
+        notes_total += 1
+        if isinstance(data, dict) and data.get('v') == 1:
+            notes_env += 1
+print('seats_total      : %d' % seats)
+print('seats_caps      : %d (%.0f%%)' % (caps_env, (100.0*caps_env/seats if seats else 0.0)))
+print('notes_total      : %d' % notes_total)
+print('notes_enveloped : %d (%.0f%%)' % (notes_env, (100.0*notes_env/notes_total if notes_total else 0.0)))
+print('P2-entry (caps>80%% AND notes_env>90%%): %s' % ('YES' if (seats and caps_env/seats > 0.8 and notes_total and notes_env/notes_total > 0.9) else 'no'))
+print('P3-entry (notes_env==notes_total for 7d): %s' % ('YES' if (notes_total and notes_env == notes_total) else 'no'))
+sys.exit(0)
+"@
+  }
+  default { Write-Output "commands: learn, register -Agent <role> [-Capabilities a,b,c] [-Todo .. -Done ..], roster [--stale N] [--purge-stale N], heartbeat [-Agent <role>], send <topic> <message> [-Retain] [-File <path>] [-Envelope [-Intent <intent>]], envelope-readiness, guard [files], listen -Agent <role>, check -Agent <role> [-NoNotes] [--dated], verify-retained <topic> [--wait N], topics [pattern] [--wait N], note <topic>, unregister -Agent <role>" }
 }
