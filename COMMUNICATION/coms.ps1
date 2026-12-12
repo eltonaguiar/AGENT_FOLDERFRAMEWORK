@@ -164,17 +164,24 @@ function Refuse-Secret([string]$Text) {
 # set; it is embedded in every MQTT client snippet below. Credentials come from
 # env ONLY (never files/CLI). COMS_PORT stays the TCP port; TLS uses the default
 # CA bundle when COMS_TLS=1 (set COMS_CAFILE for a custom CA).
+# TLS is enabled ONLY for explicit truthy values (1/true/yes/on); anything else
+# (0/false/no/unset) means NO TLS. This prevents COMS_TLS=0/false from silently
+# bypassing the plaintext-credential guard below.
 $AuthTlsPy = @'
 import os as _os
+def _tls_on():
+    v = _os.environ.get('COMS_TLS', '')
+    return str(v).strip().lower() in ('1', 'true', 'yes', 'on')
 def _auth(__c):
-    if _os.environ.get('COMS_TLS'):
+    if _tls_on():
         __c.tls_set(_os.environ.get('COMS_CAFILE', None))
     if _os.environ.get('COMS_USER'):
         __c.username_pw_set(_os.environ['COMS_USER'], _os.environ.get('COMS_PASS', ''))
 '@
 
 # R(cred): never send credentials in plaintext over the wire.
-if (($env:COMS_USER -or $env:COMS_PASS) -and -not $env:COMS_TLS) {
+$TlsOn = $env:COMS_TLS -match '^(1|true|yes|on)$'
+if (($env:COMS_USER -or $env:COMS_PASS) -and -not $TlsOn) {
   [Console]::Error.WriteLine("ERROR: COMS_USER/COMS_PASS require COMS_TLS=1; refusing to send credentials in plaintext")
   exit 2
 }

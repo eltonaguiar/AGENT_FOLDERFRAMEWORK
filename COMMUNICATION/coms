@@ -17,8 +17,17 @@ PORT="${COMS_PORT:-1883}"
 # COMS_CAFILE for a custom CA). Secrets come from env ONLY, never files/CLI or
 # the bus. $MQTT_AUTH carries the mosquitto_pub/sub flags appended to every
 # broker invocation below.
+# TLS is enabled ONLY for explicit truthy values (1/true/yes/on, case-insensitive);
+# anything else (0/false/no/unset) means NO TLS. This prevents COMS_TLS=0/false
+# from silently bypassing the plaintext-credential guard below.
+_tls_enabled() {
+  case "${COMS_TLS:-}" in
+    1|true|TRUE|yes|YES|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 MQTT_AUTH=""
-if [[ -n "${COMS_TLS:-}" ]]; then
+if _tls_enabled; then
   MQTT_AUTH="${MQTT_AUTH} --tls"
   if [[ -n "${COMS_CAFILE:-}" ]]; then MQTT_AUTH="${MQTT_AUTH} --cafile ${COMS_CAFILE}"; fi
 fi
@@ -26,7 +35,7 @@ if [[ -n "${COMS_USER:-}" ]]; then
   MQTT_AUTH="${MQTT_AUTH} --username ${COMS_USER} --pw ${COMS_PASS:-}"
 fi
 # R(cred): never send credentials in plaintext over the wire.
-if [[ -n "${COMS_USER:-}" || -n "${COMS_PASS:-}" ]] && [[ -z "${COMS_TLS:-}" ]]; then
+if [[ -n "${COMS_USER:-}" || -n "${COMS_PASS:-}" ]] && ! _tls_enabled; then
   echo "ERROR: COMS_USER/COMS_PASS require COMS_TLS=1; refusing to send credentials in plaintext" >&2
   exit 2
 fi
