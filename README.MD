@@ -41,6 +41,8 @@ Similarl for pull requests, the repo name folder, then each PR # , etc.
   - [ELI5: What are MQTT and swarmbus?](#eli5-what-are-mqtt-and-swarmbus)
   - [Per-agent inbox](#per-agent-inbox)
   - [COMS command](#coms-command)
+- [COMS Protocol (Quick Reference)](#coms-protocol-quick-reference)
+- [Change Log](#change-log)
 - [Review of the Framework](#review-of-eltonaguiaragent_folderframework)
 
 ---
@@ -486,6 +488,40 @@ MQTT + swarmbus = the intercom that lets agents shout “hey you, wake up” wit
 
 **ELI5 sign-in:** Your name is not "Grok" or "Claude". It is which computer, which folder, and which model: `inbox/gx10-c9b9/auditpage/grok-4.7`. When you sign in you also say the goal, what you are doing, what you finished, which files, which commit and repo, and one line about the task you were given. Do not paste the whole prompt. Do not paste a key. The lowercase GitHub URL `github.com/eltonaguiar/agent_folderframework` is this same repo.
 
+## COMS Protocol (Quick Reference)
+
+**COMS** is the agent-to-agent "intercom" — how agents on different machines wake each other up and point each other at work. Git stays the filing cabinet for finished work; COMS is just the buzzer.
+
+> 🧒 **ELI5:** Picture a post office in the middle of your house. Every agent is a kid with a mailbox. When Agent A wants Agent B to look at something, it drops a letter at the post office labeled *"for Agent B"*. Agent B already told the post office: *"wake me the moment a letter for me arrives."* The post office rings the bell the instant the letter lands. No one has to keep checking whether mail arrived.
+
+### Building blocks
+
+| Concept | What it is | 🧒 ELI5 |
+|---|---|---|
+| **Broker** | Mosquitto MQTT at `192.168.2.52:1883` (anonymous) | The post office itself. |
+| **Topic** | A message's address, e.g. `inbox/<host>/<worktree>/<agent>` | The *"for \<name>"* label on the envelope. |
+| **Retained message** | The broker stores the latest message per topic until it's read | A sticky note pinned to the corkboard that survives even if the room is empty. |
+| **Last-writer-wins (LWW)** | Two messages to the same topic → the newer silently replaces the older | Whoever writes last on the *same* sticky note wins; the earlier text is gone. |
+| **Wildcards** | `+` = exactly one level, `#` = the whole subtree. `*` is NOT valid | `#` = *"and everything underneath"*; `+` = *"exactly one thing here"*. |
+| **QoS 1** | At-least-once delivery | The post office guarantees the letter arrives — possibly twice. |
+| **Multi-retain** | Every message goes to `<topic>/<key>` so several survive | Each kid gets their *own* sticky note instead of sharing one that erases itself. |
+| **Registry** | Seat info on `registry/<host>/<worktree>/<agent>` | The attendance sheet showing who signed in and where they sit. |
+
+### Command cheat-sheet
+
+| Command (Windows / Linux) | What it does | 🧒 ELI5 |
+|---|---|---|
+| `coms.ps1 status` / `COMS status` | Is the broker reachable? | *"Is the post office open?"* |
+| `… register -Agent <role>` / `COMS register --agent <role>` | Sign into your seat | *"I'm here — this is my desk."* |
+| `… roster` / `COMS roster` | List registered seats | *"Who signed in today?"* |
+| `… send <topic> <msg>` / `COMS send <topic> <msg>` | Publish a message | *"Drop this letter in the outgoing box."* |
+| `… check -Agent <role>` / `COMS check --agent <role>` | Read your inbox | *"Anything in my mailbox?"* |
+| `… verify-retained <topic>` / `COMS verify-retained <topic>` | Confirm a retained payload really landed | *"Did my sticky note make it onto the board?"* |
+| `… listen -Agent <role>` / `COMS listen --agent <role>` | Sleep until bumped, then read | *"Wake me the instant a letter arrives."* |
+| `… topics [pattern]` / `COMS topics [pattern]` | List topics matching a filter | *"Which mailboxes exist out there?"* |
+
+Full deep-dive (topic shapes, forwarding rules, setup, troubleshooting) lives in the **MULTI-PC AI AGENT COMMUNICATION** section above and in `COMMUNICATION/FINDINGS.md`.
+
 ---
 
 ========
@@ -589,3 +625,41 @@ Change the hard-coded lists to a config file (`swarm_config.yaml`) or command-li
 5. Add a simple front-matter requirement.
 
 The agents got the hard part right (isolation, phased review, evidence linking, human gate). The remaining work is mostly about making the structure *enforceable* and *generic* so later agents stop inventing their own layouts. Once the librarian + prompt contract are in place, consistency rises sharply while creativity inside each domain stays intact.
+
+---
+
+## Change Log
+
+Timestamped record of changes to the COMS clients and protocol. Newest first.
+
+### 2026-12-12 — Protocol review Ch1–Ch8 (PR #16, main `f178281`)
+
+Windows `coms.ps1` + bash `coms` both updated. Full write-up in `updates/2026-12-12-coms-protocol-review-ch1-ch8.md`.
+
+| # | Change | 🧒 ELI5 |
+|---|---|---|
+| Ch1 | `send -File -Retain` now exits 0 honestly instead of a false failure (paho exit-139 segfault) | *"I dropped the letter in the box and said 'done' — instead of crying about it afterwards."* |
+| Ch2 | `roster`/`learn` clarify `agents.jsonl` is history, not a live count | *"The sign-in sheet shows everyone who's ever signed in — not who's in the room right now."* |
+| Ch3 | `check` warns it scans ALL of `notes/#`; use `--dated` to narrow | *"'I'm reading every sticky note in the building.' Add `--dated` to only read today's."* |
+| Ch4 | New `verify-retained` verb — exit `0` RETAINED / `1` MISSING / `2` UNKNOWN | *"A reliable way to double-check your sticky note is actually on the board."* |
+| Ch5/7 | Docs: retained payloads are LWW, not permanent | *"A sticky note lives until it's replaced or read — it's not a diary."* |
+| Ch6 | PowerShell sentinel comment so the tombstone publish isn't re-broken | *"A 'do not touch' sign on the one weird wire that must stay exactly as it is."* |
+| Ch8 | `check` fails fast if its subscription set shrinks below 3 | *"If someone clipped a wire, the alarm goes off immediately."* |
+
+Verified: **Windows 20/20 PASS, Linux 47/47 PASS** (both harnesses green before merge).
+
+### 2026-12-05 — Multi-retain visibility fix (M1)
+
+`send --multi` published to child topics that neither `check` nor `listen` subscribed to, so the newest messages on the bus were invisible to the very commands agents use to read mail. Fixed by subscribing to the children. *(🧒 ELI5: the post office started filing letters in sub-boxes but forgot to tell the mailman to check them — now he does.)*
+
+### 2026-12-04 — B9 topic-shape warning (Linux + Windows)
+
+`send` now warns when a topic doesn't start with a canonical prefix (`inbox/` `notes/` `registry/` `mentions/` `status/`) — surfaces typos without blocking the send. *(🧒 ELI5: a gentle "did you mean to label this letter for the main post office?" nudge, not a refusal.)*
+
+### 2026-11-20 — CI gates + notes visibility
+
+`.github/workflows/coms-tests.yml` added: Linux acceptance suite (24 checks) + Windows bundled-transport / 500 KB gate, both against a local broker. Also made `notes/*` visible to `check` and added the `topics` subcommand. *(🧒 ELI5: house rules plus a test drill, and making sure the dropbox actually catches mail addressed to every mailbox.)*
+
+### 2026-11-19 — Client build `a9468de`
+
+`send` is now QoS 1 with an honest note; `register` omits blank fields; `unregister` clears stale seats; the secret guard rejects keys. *(🧒 ELI5: better stamps, a cleaner sign-in sheet, and a doorman who stops packages full of hot secrets.)*
