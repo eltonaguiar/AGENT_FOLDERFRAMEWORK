@@ -71,3 +71,29 @@ This is the **#1 priority**. The broker still runs anonymous (`allow_anonymous t
 - Filesystem drop-folders — already avoided.
 
 *Status: audit for review. Next: implement #1 (auth rollout, gated on peer readiness) and #2 (envelope) — both are additive and non-breaking.*
+
+---
+
+## Envelope migration / sunset plan (2026-12-12)
+
+PR #25 reviewer remediation re-audits the envelope (`-Envelope`) opt-in with a dated migration and sunset. The goal is a staged, rolling transition from raw-text payloads to a validated JSON envelope — never a hard cutover that breaks existing peers mid-flight.
+
+| Phase | Date range | Behavior | -Envelope default |
+|---|---|---|---|
+| Phase 1: Dual-write | 2026-12-12 → 2027-01-15 | send may emit envelope; raw text still accepted by all peers | OFF |
+| Phase 2: Default ON | 2027-01-16 → 2027-02-28 | all sends wrapped by default; raw-text receiving still supported | ON |
+| Phase 3: Reject raw on coms/v2/ | 2027-03-01 | topics under coms/v2/ reject non-envelope payloads; legacy coms/v1/ still accepts raw | ON |
+| Sunset: remove -Envelope flag | 2027-06-01 | flag removed; all COMS traffic must carry a valid envelope | mandatory |
+
+Notes:
+- **Phase 1 (dual-write):** senders may opt into the envelope (`-Envelope [-Intent <intent>]`). Peers keep accepting raw text, so no consumer breaks. All current `listen`/`check`/`read`/`note` consumers remain untouched.
+- **Phase 2 (default ON):** `send` wraps by default; raw-text *receiving* remains supported so slow-to-migrate peers keep working. Senders that do not want an envelope can still opt out during this window.
+- **Phase 3 (reject raw):** topics under `coms/v2/` reject non-envelope payloads. The legacy `coms/v1/` namespace continues to accept raw text for backward compatibility.
+- **Sunset (remove flag):** the `-Envelope` flag is removed; all COMS traffic must carry a valid envelope. This is the final, breaking step — scheduled deliberately far out (2027-06-01) so every peer has months of runway.
+
+Validation gates for each phase:
+- Pester suite (envelope helpers) must be green before merging a phase change.
+- 2-agent live bus smoke (`coms_envelope_smoke.ps1`, guard `COMS_SMOKE=1`) must pass at Phase 1 and Phase 2.
+- Readiness is reported by `envelope-readiness` (retained seat caps + notes/# envelope adoption thresholds) to gate Phase 2 entry.
+
+*Migration section appended 2026-12-12 during PR #25 reviewer remediation.*
