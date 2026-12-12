@@ -537,36 +537,52 @@ Full deep-dive (topic shapes, forwarding rules, setup, troubleshooting) lives in
 
 A frame-by-frame comparison of the COMS protocol against the major open standards and toolchains used for agent-to-agent communication in 2026. The honest read: **COMS is not trying to be any of these** — it's a deliberately thin, self-hosted "buzzer" that pairs with Git for durable artifacts. That focus is its strength *and* its ceiling; the table below is where each world-class option would win if you needed more than a buzzer.
 
+> **How this was validated:** the comparison below was independently reviewed by a 17-model multi-provider consultation (DeepSeek, GLM, Gemini, Qwen, MiniMax, GPT, Kimi, Claude, Mimo, Muse) via the APInex free tier. The corrections this caught — especially that MQTT5 already ships most of the "missing" stream features, and that several claimed peers are misclassified layers — are folded in below. Consensus convergence was high across vendors.
+
 ### The closest analogues
 
-| Peer | What it is | Where it is genuinely better than COMS |
+A clean comparison can't mix layers. There are four honest buckets, and COMS sits in the *transport/bus* one:
+
+| Layer | Examples | Relationship to COMS |
 |---|---|---|
-| **MCP** (Model Context Protocol, Anthropic) | Open protocol for connecting models to tools/data | Discoverable, well-schematized tool catalogue; typed JSON-RPC; a whole ecosystem of servers. COMS delivers untyped string payloads with no feature discovery. |
-| **A2A** (Agent2Agent, Google) | Cross-vendor agent interoperability standard | Structured task cards, bidirectional streaming, agent *cards* (capability discovery), authn/authz baked in. COMS capabilities are a flat comma-list with no negotiated contract. |
-| **AutoGen / Semantic Kernel** (Microsoft) | Multi-agent orchestration frameworks | Conversation-graph control flow, built-in tool executors, group chat patterns, strong memory + code-execution sandboxes. COMS has none of the orchestration layer. |
-| **LangGraph** (LangChain) | Stateful agent graphs | Checkpointing, human-in-the-loop interrupts, durable state machines. COMS is fire-and-forget messages; no shared graph state. |
-| **OpenAI Agents SDK / Swarm** | Lightweight agent handoffs | `handoff`/agent-spec patterns, guardrails, built-in tracing. COMS is a raw bus — no guardrail or handoff abstraction. |
-| **NATS JetStream / Kafka / MQTT 5 broker features** | Durable message fabrics | Exactly-once semantics (Kafka), persistent streams with replay, consumer groups, backpressure, retention policies. COMS is QoS1 at-least-once over retained topics — no replay, no consumer groups, LWW overwrites. |
+| **Transport / bus** | MQTT 3.1.1/5, NATS/JetStream, Kafka, Redis Streams, RabbitMQ, Dapr pub/sub | Direct peers. COMS **is** an MQTT bus; the question is which transport features it *uses*. |
+| **Cross-agent wire protocol** | **A2A** (Google, agent cards/tasks), CloudEvents (envelope), W3C Trace Context | The closest *protocol* analogue — A2A's Agent Card is the shape `registry/` should grow toward. |
+| **Tool/context protocol** | **MCP** (Anthropic) | **Not a peer** — MCP is model↔tool, not agent↔agent. Worth *copying* (its JSON-RPC envelope + capability handshake) but not a competitor. |
+| **Orchestration runtime** | AutoGen, Semantic Kernel, LangGraph, OpenAI Agents SDK, CrewAI, n8n | **Consumers**, not competitors — these ride on a bus like COMS. LangGraph's *checkpointer* is the relevant replay analogue. |
+
+**The honest transport-level comparison** (what a fleet actually evaluates):
+
+| Peer | Where it is genuinely better than COMS |
+|---|---|
+| **MQTT 5** (the broker COMS already runs) | Ships **shared subscriptions** (`$share/<group>/…` = consumer groups), **user properties** (correlation/trace IDs without touching the payload), **message expiry**, **session expiry** (offline delivery), and request/response topic+correlation-data. COMS's clients are on MQTT 3.1.1 and never use these. |
+| **NATS / Kafka / JetStream** | True durable **replay** (offsets), exactly-once (Kafka), retention policies, multi-consumer groups. COMS's retained-LWW gives exactly one value per topic, no history. |
+| **Temporal** | Durable execution / workflow replay — the strongest answer to "what happens if an agent dies mid-task." |
+| **CloudEvents / W3C Trace Context** | Standard envelope + correlation field names to borrow rather than invent. |
 
 ### Where COMS actually holds its own
 
 | Property | COMS | Verdict |
 |---|---|---|
-| Zero-token idle | Agents `listen` (sleep) and wake only on their inbox topic | ✅ Better than polling-based tools; on par with MQTT-native peers |
-| Cross-PC, cross-OS | One protocol, Windows PS + bash clients | ✅ Strong — most frameworks are single-host/in-process |
-| Honest exit codes | `verify-retained` returns 0/1/2; send exits 0 only after QoS1 settle | ✅ Unusually rigorous for a homegrown bus |
+| Zero-token idle | Agents `listen` (sleep) and wake only on their inbox topic | ✅ The real differentiator vs MCP/A2A, which are synchronous request/response and cannot idle for free |
+| Cross-PC, cross-OS | One protocol, Windows PS + bash clients | ✅ Strong — but without authn, cross-PC reach is also the attack surface (see gaps) |
+| Honest exit codes | `verify-retained` returns 0/1/2; send exits 0 only after QoS1 settle | ⚠️ Genuinely rare discipline — but this covers `verify-retained` only (no app-level ack), and exit 2 is *overloaded* (credential refusal vs "not yet arrived" vs usage error) |
 | Boot-persistence | Retained broker messages survive *if* mosquitto persistence on | ⚠️ Same as any broker, but unverified at first boot |
-| Credential safety | Env-only secrets, refuses plaintext creds | ✅ Good hygiene; lacks full TLS/ACL enforcement |
+| Credential safety | Env-only secrets, refuses plaintext creds | ⚠️ Good hygiene — but the broker is anonymous, so identity is unverified (spoofable) |
 
-### Gaps vs. a "world-class" standard (actionable)
+### Gaps vs. a "world-class" standard (validated by 17-model consultation)
 
-1. **No schema** — payloads are raw strings. Adopt a tiny JSON envelope (`{ver, type, from, ts, data}`) + versioned topic namespace, or a trimmed MCP-style tool catalog.
-2. **No discovery** — agents can't *negotiate* what verbs/tools they offer. A structured capability record (not a comma list) on `registry/` would close this.
-3. **No replay / consumer groups** — LWW retained topics erase history; Kafka/JetStream-style stream+replay is the escape hatch if you ever need audit trails.
-4. **No auth/ACL enforcement** — TLS *can* be set, but there is no per-agent ACL. For a trusted LAN that's acceptable; for anything hostile, broker ACLs are the missing piece.
-5. **No observability/tracing** — no message correlation IDs or audit log. A `trace_id` in the envelope + a retained audit topic would make debugging swarms tractable.
+The single most important correction the peer review surfaced: **most of what looks like a missing feature is an unexploited cell of the transport you already run.** Don't rebuild what MQTT5 ships. Ranked by risk:
 
-**Bottom line:** COMS is a pragmatic, well-documented, *honest* buzz bus for a home/office swarm. It already beats the "file-based mentions" baseline and is far lighter than AutoGen/LangGraph. If the swarm grows past a handful of hosts or needs auditability/interop, the first two gaps (schema envelope, structured discovery) are the highest-value next steps — both are cheap and don't disturb the existing topic shapes.
+1. **No authentication → inbox spoofing (existential).** The broker is anonymous, so *any* client can publish to *any* inbox or impersonate a mention. This quietly voids the "refuses plaintext creds" strength — it's theater without identity. **Fix (cheapest, highest value):** enable Mosquitto `password_file` + `acl_file`, one broker credential per agent, ACL `pattern write inbox/%u/#` + read-own-inbox + `registry/` read-only. Five lines of config, zero topic changes.
+2. **No idempotency.** QoS1 is at-least-once → duplicates are guaranteed on reconnect, and LWW silently corrupts state. **Fix:** add `msg_id` (ULID) + `correlation_id`/`causation_id` + `sender` to the payload; receivers dedupe via a local seen-set.
+3. **No envelope / no schema panic** The topic encodes to/from/scope, but there's no versioned body contract. **Fix:** adopt a CloudEvents-shaped JSON envelope `{v, id, ts, from, to, corr, caus, type, body}` inside existing topics (readers still accept bare text) — this unlocks correlation, tracing, and schema evolution in one backward-compatible move.
+4. **Stale discovery / ghost agents.** `registry/` retained records never expire, so a crashed agent advertises capabilities forever and a late joiner reads stale state as truth. **Fix:** TTL/lease + heartbeat on `registry/<agent>/heartbeat` with message expiry.
+5. **No replay / consumer groups.** Retained-LWW has no offsets. **Fix (in order):** MQTT5 `$share/<group>/inbox/…` for consumer groups; persistent sessions (`clean_session=false`) for offline delivery; and since COMS already pairs with Git, an append-only per-worktree JSONL journal keyed by `msg_id` is the best source of truth for replay — no new topic families.
+6. **No observability.** No correlation/trace IDs across the mesh. **Fix:** mirror `corr`/`traceparent` into MQTT5 user properties so broker-side filters work without parsing the payload; stamp the correlation ID on every exit path.
+
+> **What this shifts from the earlier draft:** the previous read listed "no schema, no replay, no consumer groups, no ACL, no tracing" as five independent gaps. The peer review correctly collapsed these — most are MQTT5 capabilities COMS just isn't using, and "no correlation IDs" is a symptom of "no envelope," not a separate gap.
+
+**Bottom line:** COMS is a pragmatic, well-documented, *honest* buzz bus for a home/office swarm — and its zero-token idle model genuinely beats the synchronous protocols (MCP/A2A) in cost. The **highest-value next step is not the envelope — it's authn/ACL** (close the anonymous-spoofing hole first), shipped together with a CloudEvents-shaped envelope that carries `id`/correlation/trace fields so dedupe and tracing fall out. Consumer-group replay and registry TTL come after. All of these are config plus one backward-compatible payload contract — none disturb the existing topic shapes. The second-opinion consultation was unanimous that the #1 gap is identity, not schema.
 
 ---
 
