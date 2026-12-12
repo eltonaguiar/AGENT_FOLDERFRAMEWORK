@@ -112,3 +112,40 @@ Describe "Resolve-ComsTarget" {
         [string](Resolve-ComsTarget "notes/2026-12-12/a-b") | Should Be "*"
     }
 }
+
+Describe "Archive + DLQ" {
+    It "resolves an archive path under a specified dir" {
+        $p = Resolve-ComsArchivePath -Name "x.log" -Dir "C:\Tmp\ArchiveTest"
+        $p | Should Be "C:\Tmp\ArchiveTest\x.log"
+    }
+    It "appends an envelope to the archive and returns the path" {
+        $d = Join-Path $env:TEMP ("coms-arc-" + [guid]::NewGuid().ToString("N"))
+        $o = New-ComsEnvelope -From "h/w/a" -Topic "notes/x" -Body "hi" | ConvertFrom-Json
+        $p = Add-ComsArchiveEntry -Env $o -Dir $d
+        (Test-Path $p) | Should Be $true
+        $parsed = Get-Content $p -Raw | ConvertFrom-Json
+        $parsed.env.id | Should Be $o.id
+        $parsed.archived_at | Should Not Be $null
+        Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+    }
+    It "records an unroutable envelope to the DLQ" {
+        $d = Join-Path $env:TEMP ("coms-dlq-" + [guid]::NewGuid().ToString("N"))
+        $p = Add-ComsDlqEntry -Raw '{"broken":' -Reason "unparseable-json" -Topic "notes/bad" -Dir $d
+        (Test-Path $p) | Should Be $true
+        $parsed = Get-Content $p -Raw | ConvertFrom-Json
+        $parsed.reason | Should Be "unparseable-json"
+        $parsed.topic | Should Be "notes/bad"
+        Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+    }
+    It "honors COMS_ARCHIVE_DIR env override when no dir given" {
+        $d = Join-Path $env:TEMP ("coms-ovr-" + [guid]::NewGuid().ToString("N"))
+        $env:COMS_ARCHIVE_DIR = $d
+        try {
+            $p = Resolve-ComsArchivePath
+            $p | Should Be (Join-Path $d "envelope.log")
+        } finally {
+            Remove-Item Env:COMS_ARCHIVE_DIR -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+        }
+    }
+}

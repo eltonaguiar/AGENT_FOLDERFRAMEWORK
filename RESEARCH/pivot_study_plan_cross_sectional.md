@@ -221,6 +221,16 @@ Full 226-name fundamentals (224 live) applied to the composite harness. Added ca
 
 **Bottom line:** this is the first configuration to clear the internal gate, but it is a **candidate, not a claim** — it needs (a) true point-in-time cap weights, (b) a longer/multi-regime sample, and (c) family-wise accounting before it could be presented as an edge. It is a legitimate, honest next step, not a finished result.
 
+## 7h. PIT feasibility probe (2026-12-12) — shares history limited to ~1y; cap-weight stays candidate-only
+
+Probed `yf.Ticker(t).get_shares_full()` for the universe (AAPL/MSFT/JPM/XOM/AMZN/NVDA). All return **only ~1 year** of historical shares (2025-06 → 2026-11; tens-to-hundreds of rows), not the 2022–2026 backtest window. Implication:
+
+- A **true PIT cap-weight** series (historical shares × price per month) over the multi-regime sample is **NOT buildable from free yfinance data**. A proper build needs a paid historical-shares feed (Compustat/Sharadar etc.).
+- Therefore the cap-weighted `mom+vol+rev` result remains a **candidate, not a claim** (as gated in 7g). It is not dropped, but it cannot be promoted to "edge" without PIT weights or a paid data source.
+- The `+value` P/B blend remains non-credible as-is (retroactive P/B = hard lookahead) until point-in-time fundamentals are available; otherwise value stays out of any claim.
+
+**Decision:** keep cap-weighted `mom+vol+rev` as the leading candidate; do NOT present as an edge. Next best low-cost step is a **long-only / lower-turnover realization** (no shares data needed) plus a longer sample when a paid fundamental feed is available.
+
 ---
 
 *Draft. Status: Arm A — singles null; composites no PASS; cap-weighted mom+vol+rev passes internal gate with PIT + family-wise caveats. Next: PIT cap weights + longer sample, then gate again.*

@@ -261,6 +261,63 @@ function Test-ComsEnvelope {
   return $false
 }
 
+function Resolve-ComsArchivePath {
+  # Canonical append-only archive path. `Dir` is supplied by callers (the
+  # runtime passes the script's folder; tests pass a temp dir) so the helper
+  # stays pure and does not depend on $PSCommandPath. An env override
+  # COMS_ARCHIVE_DIR wins if set; otherwise $Dir is used.
+  param(
+    [string]$Name = "envelope.log",
+    [string]$Dir = ""
+  )
+  if (-not $Dir) { $Dir = $env:COMS_ARCHIVE_DIR }
+  if (-not $Dir) { $Dir = "." }
+  return (Join-Path $Dir $Name)
+}
+
+function Add-ComsArchiveEntry {
+  # Append one JSON line (envelope + archived_at stamp) to the durable envelope
+  # log. This is the dual-write observability hook: a subscriber tees every
+  # message here so traffic stays reconstructable even after retained topics are
+  # overwritten. Non-destructive append; returns the file path.
+  param(
+    [Parameter(Mandatory=$true)]$Env,
+    [string]$Dir = ""
+  )
+  $row = [ordered]@{
+    archived_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    env         = $Env
+  }
+  $path = Resolve-ComsArchivePath -Name "envelope.log" -Dir $Dir
+  $parent = Split-Path $path -Parent
+  if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+  Add-Content -Path $path -Value (($row | ConvertTo-Json -Compress)) -Encoding utf8
+  return $path
+}
+
+function Add-ComsDlqEntry {
+  # Dead-letter queue: record an envelope that failed routing/validation so it
+  # is surfaced, never silently dropped. Serializes timestamp, topic, reason and
+  # the raw payload (which may be unparseable JSON). Returns the DLQ file path.
+  param(
+    [Parameter(Mandatory=$true)][string]$Raw,
+    [string]$Reason = "unroutable",
+    [string]$Topic = "",
+    [string]$Dir = ""
+  )
+  $row = [ordered]@{
+    ts      = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    topic   = $Topic
+    reason  = $Reason
+    payload = $Raw
+  }
+  $path = Resolve-ComsArchivePath -Name "dlq.log" -Dir $Dir
+  $parent = Split-Path $path -Parent
+  if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+  Add-Content -Path $path -Value (($row | ConvertTo-Json -Compress)) -Encoding utf8
+  return $path
+}
+
 # H4: optional broker auth/TLS from env (anonymous trusted LAN by default).
 # $AuthTlsPy defines a no-op _auth(c) helper unless COMS_TLS / COMS_USER is
 # set; it is embedded in every MQTT client snippet below. Credentials come from
@@ -735,6 +792,81 @@ $subs
         c.loop_forever()
     except Exception as e:
         print('listener dropped:', e, flush=True)
+        time.sleep(5)
+"@
+  }
+  "archiver" {
+    # Persistent envelope archiver: subscribe (like listen) but, instead of
+    # printing to stdout, tee every message to a durable append-only log and
+    # route unparseable/invalid "envelopes" to a dead-letter queue. This is the
+    # dual-write observability hook — traffic remains reconstructable even after
+    # retained topics are overwritten, and nothing is silently dropped.
+    # Usage: coms.ps1 archiver [-Topic <topic>] [-Agent <role>] [-Dir <dir>]
+    $dir = if ($env:COMS_ARCHIVE_DIR) { $env:COMS_ARCHIVE_DIR } else { Join-Path (Split-Path $PSCommandPath) ".coms_archive" }
+    $i = 0
+    while ($i -lt $Rest.Count) {
+      if ($Rest[$i] -eq '-Dir' -or $Rest[$i] -eq '--dir' -and ($i + 1) -lt $Rest.Count) { $dir = $Rest[$i + 1]; $i += 2 }
+      else { $i++ }
+    }
+    if (-not $Topic -and -not $Agent) { Write-Error "usage: coms.ps1 archiver [-Topic <topic>] [-Agent <role>] [-Dir <dir>]"; exit 2 }
+    $hn = HostName; $wt = Worktree
+    $topics = if ($Topic) {
+        $rt = Resolve-Topic $Topic
+        if ($rt -notmatch '[#+]') { $rt = "$rt/#" }
+        @($rt)
+      } else { @(
+        ((Resolve-Topic "inbox/$hn/$wt/$(Slug $Agent)") + "/#"),
+        "inbox/$hn/$wt/all/#",
+        "mentions/all/#"
+      ) }
+    $archive = Join-Path $dir "envelope.log"
+    $dlq = Join-Path $dir "dlq.log"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    Write-Output ("archiving " + ($topics -join ", ") + " -> " + $archive + " (DLQ: " + $dlq + ")")
+    $subs = ($topics | ForEach-Object { "        c.subscribe('$_')" }) -join "`n"
+    python -c @"
+import os, sys, time, json
+import paho.mqtt.client as mqtt
+$AuthTlsPy
+ARCHIVE = r'$archive'.replace('\\\\','/')
+DLQ = r'$dlq'.replace('\\\\','/')
+VALINTENTS = ('note','request','response','alert','heartbeat','capability','signal','file','command','ack','error')
+def _now():
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+def _write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'a', encoding='utf-8') as fh:
+        fh.write(json.dumps(obj, ensure_ascii=False) + '\n')
+def _reason(e):
+    if not isinstance(e, dict): return 'not-an-object'
+    if e.get('v') != 1: return 'v!=1'
+    if not e.get('id'): return 'missing-id'
+    if not e.get('from'): return 'missing-from'
+    if e.get('intent') not in VALINTENTS: return 'invalid-intent'
+    if e.get('seq') is None or not str(e.get('seq')).isdigit(): return 'seq-not-int'
+    if e.get('topic') is None: return 'missing-topic'
+    return ''
+def on_message(cl, u, msg):
+    raw = msg.payload.decode('utf-8', errors='replace')
+    try:
+        e = json.loads(raw)
+    except Exception:
+        _write(DLQ, {'ts': _now(), 'topic': msg.topic, 'reason': 'unparseable-json', 'payload': raw}); return
+    why = _reason(e) if isinstance(e, dict) else 'not-envelope'
+    if why == '':
+        _write(ARCHIVE, {'archived_at': _now(), 'env': e, '_topic': msg.topic})
+    else:
+        _write(DLQ, {'ts': _now(), 'topic': msg.topic, 'reason': why, 'payload': raw})
+while True:
+    try:
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        c.on_message = on_message
+        _auth(c)
+        c.connect('$Broker', $Port, 60)
+$subs
+        c.loop_forever()
+    except Exception as e:
+        print('archiver dropped:', e, flush=True)
         time.sleep(5)
 "@
   }
