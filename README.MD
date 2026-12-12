@@ -21,11 +21,25 @@ Similarl for pull requests, the repo name folder, then each PR # , etc.
 
 **Swarm / Isolated-Worktree Framework** for multi-agent collaboration on the findtorontoevents.ca codebase (and reusable for other projects).
 
-**Division of concerns:** this framework owns *placement, isolation and handoff* — see [`MULTI_AGENT_COORDINATION.md`](MULTI_AGENT_COORDINATION.md). *Behaviour* rules belong to each agent's own rules file, not to this repo — see [`RULES_LAYER.md`](RULES_LAYER.md), which also explains why a rules file is context and not enforcement.
+**Division of concerns:** this framework owns *placement, isolation and handoff* - see [`MULTI_AGENT_COORDINATION.md`](MULTI_AGENT_COORDINATION.md). *Behaviour* rules belong to each agent's own rules file, not to this repo - see [`RULES_LAYER.md`](RULES_LAYER.md), which also explains why a rules file is context and not enforcement.
+
+## TL;DR
+
+**What this repo is** — An operational framework for running many AI agents (a "swarm") across Windows/Linux in parallel, safely, on the same codebases. It owns **placement, isolation, and handoff**; it does *not* dictate agent behaviour (that lives in each agent's own rules file).
+
+**The two big parts**
+
+1. **Swarm / worktree protocol** — Each agent works in its own isolated git worktree (nobody clobbers each other), produces durable markdown/JSON artifacts in a dated `SWARM/` folder (never just chat), then goes through phased peer review that narrows from broad exploration → review → subset synthesis → a single verified `PLAN.md` with evidence links. A human (or designated merge agent) decides what actually lands.
+2. **COMS — cross-PC agent communication** — An MQTT-based message bus (broker, per-agent inboxes, `notes/` topics, roster) so agents on different machines can coordinate. Ships as two clients: Windows `coms.ps1` (PowerShell) and Linux `coms` (bash), same protocol. Key verbs: `send`, `listen`, `check`, `roster`, `register`, `unregister`, `heartbeat`, `verify-retained`, `topics`.
+
+**Key safety properties** — plaintext-credential guard (exits 2 if `COMS_USER`/`COMS_PASS` are set without `COMS_TLS`); QoS-1 sends with honest exit codes; retained-payload last-writer-wins semantics documented; CI test suites for both clients (Linux 47/47, Windows 20/20 at last full pass).
+
+**Operating notes** — `COMS_OPS.md` covers boot-persistence, space monitoring, and cleanup/optimize/summarize. The `updates/` folder keeps timestamped change records; the [Change Log](#change-log) is the quickest place to see recent protocol changes.
 
 ## Table of Contents
 
-- [Original Prompt – Swarm Protocol](#original-prompt)
+- [TL;DR](#tldr)
+- [Original Prompt - Swarm Protocol](#original-prompt)
 - [Core Principles](#1-core-principles)
 - [Directory Layout](#2-directory-layout-local--optional-commit)
 - [Agent Roles](#3-agent-roles-recommended-roster)
