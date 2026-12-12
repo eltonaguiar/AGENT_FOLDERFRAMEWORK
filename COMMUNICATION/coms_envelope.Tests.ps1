@@ -67,6 +67,7 @@ Describe "New-ComsEnvelope" {
         $o = New-ComsEnvelope -From "h/w/a" -Topic "notes/x" -Body '{"sha256":"abc","size":10}' -Intent "file" -ContentType "file-ref" | ConvertFrom-Json
         $o.intent | Should Be "file"
         $o.content_type | Should Be "file-ref"
+        ($o.body | ConvertFrom-Json).sha256 | Should Be "abc"
         Test-ComsEnvelope $o | Should Be $true
     }
     It "builds and validates an ack intent envelope" {

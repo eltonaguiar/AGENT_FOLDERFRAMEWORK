@@ -85,6 +85,8 @@ PR #25 reviewer remediation re-audits the envelope (`-Envelope`) opt-in with a d
 | Phase 3: Reject raw on coms/v2/ | 2027-03-01 | topics under coms/v2/ reject non-envelope payloads; legacy coms/v1/ still accepts raw | ON |
 | Sunset: remove -Envelope flag | 2027-06-01 | flag removed; all COMS traffic must carry a valid envelope | mandatory |
 
+> **ULID consideration:** Evaluated and rejected. The Crockford-base32 reference implementation maps byte-pairs (0–255) into a 32-character alphabet, causing index-out-of-bounds for indices ≥32 and producing invalid Base32. UUIDv7 adopted instead: time-sortable (48-bit ms prefix), globally unique, regex-validatable, green across Pester tests and the live 2-agent smoke test.
+
 Notes:
 - **Phase 1 (dual-write):** senders may opt into the envelope (`-Envelope [-Intent <intent>]`). Peers keep accepting raw text, so no consumer breaks. All current `listen`/`check`/`read`/`note` consumers remain untouched.
 - **Phase 2 (default ON):** `send` wraps by default; raw-text *receiving* remains supported so slow-to-migrate peers keep working. Senders that do not want an envelope can still opt out during this window.
