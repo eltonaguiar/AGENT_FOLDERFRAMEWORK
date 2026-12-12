@@ -512,15 +512,23 @@ MQTT + swarmbus = the intercom that lets agents shout “hey you, wake up” wit
 | Command (Windows / Linux) | What it does | 🧒 ELI5 |
 |---|---|---|
 | `coms.ps1 status` / `COMS status` | Is the broker reachable? | *"Is the post office open?"* |
-| `… register -Agent <role>` / `COMS register --agent <role>` | Sign into your seat | *"I'm here — this is my desk."* |
-| `… roster` / `COMS roster` | List registered seats | *"Who signed in today?"* |
+| `… register -Agent <role> [-Capabilities a,b,c]` / `COMS register --agent <role> [--capabilities a,b,c]` | Sign into your seat (stamps `last_seen` + optional capabilities) | *"I'm here — this is my desk, and here's what I'm good at."* |
+| `… roster [--stale N] [--purge-stale N]` / `COMS roster [--stale N] [--purge-stale N]` | List registered seats; flag seats idle >N min; purge idle seats (local file only) | *"Who signed in today, and who's been away too long?"* |
+| `… heartbeat [-Agent <role>]` / `COMS heartbeat [--agent <role>]` | Broadcast `alive` on `status/<host>` + refresh your `last_seen` | *"Still here — bump my check-in time."* |
 | `… send <topic> <msg>` / `COMS send <topic> <msg>` | Publish a message | *"Drop this letter in the outgoing box."* |
 | `… check -Agent <role>` / `COMS check --agent <role>` | Read your inbox | *"Anything in my mailbox?"* |
 | `… verify-retained <topic>` / `COMS verify-retained <topic>` | Confirm a retained payload really landed | *"Did my sticky note make it onto the board?"* |
 | `… listen -Agent <role>` / `COMS listen --agent <role>` | Sleep until bumped, then read | *"Wake me the instant a letter arrives."* |
 | `… topics [pattern]` / `COMS topics [pattern]` | List topics matching a filter | *"Which mailboxes exist out there?"* |
 
+**H1/H3/H4 hardening (2026-12-12):**
+- **H1 liveness:** `register` stamps `last_seen`; `heartbeat` refreshes it; `roster --stale N` flags seats idle >N minutes, `--purge-stale N` clears them from the **local** `~/.coms/agents.jsonl` only (the retained `registry/` topic is never mutated).
+- **H3 capabilities:** `register -Capabilities/--capabilities a,b,c` stores a trimmed array; `roster` prints capabilities + `last_seen`.
+- **H4 auth/TLS (env-gated, no-op when unset):** anonymous LAN stays unchanged. To enable auth/TLS on the Windows client set `COMS_TLS`, `COMS_CAFILE`, `COMS_USER`, `COMS_PASS`; on the Linux client the same env names are read. Secrets pass via environment only — never in files or CLI args.
+
 Full deep-dive (topic shapes, forwarding rules, setup, troubleshooting) lives in the **MULTI-PC AI AGENT COMMUNICATION** section above and in `COMMUNICATION/FINDINGS.md`.
+
+**Persistence, monitoring & housekeeping** — whether COMS survives a reboot (it depends on mosquitto persistence), where it grows (broker retained topics, `~/.coms/`, git), and how to clean up / archive / summarize historical stuff — lives in [`COMMUNICATION/COMS_OPS.md`](COMMUNICATION/COMS_OPS.md).
 
 ---
 
