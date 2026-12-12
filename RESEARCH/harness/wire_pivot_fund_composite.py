@@ -21,6 +21,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "factors"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gate"))
 import pivot_arm_a_momentum_poc as p
 import pivot_factors as f
 import pivot_gate as g
@@ -49,7 +51,7 @@ GATE_CFG = {
     "max_drawdown": -0.35,
 }
 
-FUND_CSV = Path(r"C:\Users\zerou\AppData\Local\Temp\opencode\fundamentals") / "fundamentals_latest.csv"
+FUND_CSV = Path(__file__).resolve().parent.parent.parent / "DATA" / "fundamentals" / "fundamentals_latest.csv"
 
 
 def load_fundamentals():
