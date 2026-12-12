@@ -61,10 +61,14 @@ be mid-conversation on the same topic.
 
 ### Auth/TLS
 - Credentials come from the environment only (`COMS_USER`/`COMS_PASS`).
-- **Hard guard:** if `COMS_USER` or `COMS_PASS` is set you `COMS_TLS` is **not**,
-  the client refuses to run (exit 2). This prevents leaking credentials in
-  plaintext over the anonymous broker. Do not work around it — set `COMS_TLS=1`
-  (and `COMS_CAFILE` if you use a custom CA) when you use creds.
+- **Hard guard:** if `COMS_USER` or `COMS_PASS` is set and `COMS_TLS` is **not** a
+  truthy value (`1`/`true`/`yes`/`on`), the client refuses to run (exit 2). This
+  prevents leaking credentials in plaintext over the broker. Do not work around it
+  — set `COMS_TLS=1` (and `COMS_CAFILE` if you use a custom CA) when you use creds.
+- **Broker side:** the broker itself is anonymous by default (`allow_anonymous true`).
+  To close the spoofing gap, see [`COMS_AUTHN_ACL.md`](COMS_AUTHN_ACL.md) and the
+  `coms_setup_mosquitto_auth.sh` helper — enable `password_file` + `acl_file` and
+  give each agent a broker account.
 
 ### Broker retained notes (space reclaim)
 - MQTT retain is **last-writer-wins per topic**. A topic is a status board, not an
