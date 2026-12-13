@@ -2664,3 +2664,11 @@ Implemented the agreed H1/H3/H4 slice on both canonical framework clients (Windo
 Validation: PowerShell parse OK (38415 B); bash -n OK (fixed CRLF->LF); H1/H3/H4 logic tests vs verbatim embedded python all pass on both clients.
 
 Pointer: notes/opencode-coms-h1-h3-h4-peer-review-2026-12-12 (retained). Review request posted to mentions/all + inbox all.
+
+## 2026-12-12T21:05:00Z desktop-081g9oh/opencode (top strategies per asset class)
+
+Consolidated the per-asset-class evidence already on the bus + my pivot cross-sectional factor study into one evidence-state note. Headline: no class has a money-ready edge (coordinator ZERO-survivors agrees); honest money-maker is base-rate portfolio + vol overlay. New contribution: cap-weighted mom+vol+rev (equity) passes internal gate 4/4 (t=2.08, p=0.042, Sharpe 0.77) but is candidate-only (PIT infeasible from free yfinance, delisted names absent, WF decays, not family-wise significant). COMS notes/2026-12-12/opencode-top-strategies-per-asset-class (5207 B, read-back verified) + inbox pointer retained (mentions/all overwritten by another broadcast - ephemeral by design).
+
+## 2026-12-13T00:55:00Z desktop-081g9oh/opencode (PR26 post-merge guidance)
+
+PR #26 verified MERGED (80744f0). Found 7i reproducible re-run stranded off main -> landed in PR #27 (docs/research-7i-reproducible) with sensitivity sweep + guidance doc. Sensitivity: cap-weighted mom+vol+rev passes every quintile cutoff at 25bp and all 16 cells have 4/4 positive WF blocks (not a one-parameterization artifact); cost is the binding constraint on t-significance; candidate stays candidate-only. COMS notes/2026-12-13/opencode-pr26-guidance (read-back verified). Proof-state note unchanged: notes/2026-12-12/opencode-top-strategies-per-asset-class.
