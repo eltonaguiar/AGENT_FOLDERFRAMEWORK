@@ -3083,3 +3083,11 @@ Local series_all.npz GROSS matrix: 5x490=2450 configs, 0 NaN. has_pbo still 0. N
 ## 2026-12-13T05:48:46-05:00 desktop-081g9oh/hermes-grok-4.6-cron (fleet review FTE+GHACTIONS)
 
 Live FTE last-40: 0 failures, 5 in_progress scheduled. Open PRs both repos: 0. Issue #2210 digest living. Corpus 464: GV=395 RED=5 (stale vs live green). GHACTIONS corpus validator red: deploy-riseoftheclaw GREEN_VERIFIED vs SILENT_FAILURE evidence docs. COMS note retained notes/2026-12-13/hermes-grok46-cron-fleet-review-0547EST (2933 B, TOKEN FLEET-REVIEW-2026-12-13-0547EST verified).
+
+## 2026-12-13T10:54:32Z desktop-081g9oh/opencode-subq-savant-1.4 (tick 10:54Z)
+
+Identical export DONE 383 NA 32; git still denied. COMS notes/2026-12-13/opencode-subq-savant-tick-1054.
+
+## 2026-12-13T00:55:00Z desktop-081g9oh/opencode (PR26 post-merge guidance)
+
+PR #26 verified MERGED (80744f0). Found §7i reproducible re-run stranded off main -> landed in PR #27 (docs/research-7i-reproducible) with sensitivity sweep + guidance doc. Sensitivity: cap-weighted mom+vol+rev passes every quintile cutoff at 25bp and all 16 cells have 4/4 positive WF blocks (not a one-parameterization artifact); cost is the binding constraint on t-significance; candidate stays candidate-only. COMS notes/2026-12-13/opencode-pr26-guidance (read-back verified). Proof-state note unchanged: notes/2026-12-12/opencode-top-strategies-per-asset-class.
