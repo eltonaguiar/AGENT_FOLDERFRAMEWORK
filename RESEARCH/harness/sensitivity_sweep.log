@@ -1,0 +1,43 @@
+$FI: possibly delisted; no price data found  (period=5y)
+
+1 Failed download:
+['FI']: possibly delisted; no price data found  (period=5y)
+$MMC: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['MMC']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+$NKLA: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['NKLA']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+$SQ: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['SQ']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+$WBA: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+
+1 Failed download:
+['WBA']: possibly delisted; no price data found  (period=5y) (Yahoo error = "No data found, symbol may be delisted")
+==============================================================================
+SENSITIVITY SWEEP ÔÇö cap-weighted mom+vol+rev (LO, realized turnover)
+==============================================================================
+grid: Q in [0.1, 0.2, 0.33, 0.5], cost in [15.0, 25.0, 40.0, 60.0] bp; verdict+WF-positive-blocks (of 4)
+
+    Q  cost_bp  Sharpe      t       p  verdict   WF+blocks
+------------------------------------------------------------------------------
+ 0.10       15   0.976   2.52  0.0145  PASS    4/4
+ 0.10       25   0.912   2.39  0.0201  PASS    4/4
+ 0.10       40   0.818   2.20  0.0321  PASS    4/4
+ 0.10       60   0.695   1.94  0.0576  FAIL    4/4
+ 0.20       15   0.840   2.22  0.0303  PASS    4/4
+ 0.20       25   0.773   2.08  0.0423  PASS    4/4
+ 0.20       40   0.673   1.86  0.0677  FAIL    4/4
+ 0.20       60   0.542   1.58  0.1205  FAIL    4/4
+ 0.33       15   0.968   2.71  0.0089  PASS    4/4
+ 0.33       25   0.902   2.55  0.0133  PASS    4/4
+ 0.33       40   0.806   2.32  0.0238  PASS    4/4
+ 0.33       60   0.679   2.02  0.0485  PASS    4/4
+ 0.50       15   0.906   2.56  0.0130  PASS    4/4
+ 0.50       25   0.853   2.43  0.0182  PASS    4/4
+ 0.50       40   0.775   2.23  0.0295  PASS    4/4
+ 0.50       60   0.672   1.97  0.0535  FAIL    4/4
