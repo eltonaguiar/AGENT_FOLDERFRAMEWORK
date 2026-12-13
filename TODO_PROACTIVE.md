@@ -31,6 +31,9 @@ browseros-neo MCP (127.0.0.1:9010) before stalling.
       documented as §7h in the pivot plan. Never present as an edge without PIT weights.
 - [ ] (deferred) Long-only / lower-turnover realization (no shares data needed) +
       longer sample when a paid fundamental feed is available.
+- [x] Reproducible re-run from committed data: §7i confirmed capw mom+vol+rev re-passes
+      4/4, but delisted names still absent (survivorship residual) and the capw pass shows
+      walk-forward decay. Candidate-not-claim stands. [log: composite_run_reproducible.log]
 
 ## P4 — Housekeeping
 - [ ] Confirm no other open PRs/actions need triage (gh pr list / actions status).
