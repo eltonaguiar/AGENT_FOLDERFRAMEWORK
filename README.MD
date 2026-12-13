@@ -1,6 +1,12 @@
 #FOR GH ACTIONS/PULL REQUESTS RELATED , multi-agent parallel work see here:
 https://github.com/eltonaguiar/GHACTIONS
 
+#VIEWING COMS (human UI + local AI status): https://github.com/eltonaguiar/hermesm
+The COMS files in this repo are the protocol/engine. The human-facing viewer lives in
+**hermesm**: `hermesm coms` (CLI: notes, read, inbox, roster, search, ls), `hermesm coms web`
+(web dashboard on 127.0.0.1:8787), `hermesm ai` (local model status: ports, loaded models,
+busy/idle, last seen), and a COMS submenu in the interactive `hermesm` menu.
+
 Original concept: was this..
 okay, so i had an idea.. we want to have a ton of agents, across windows/linux in paralell, etc. leveraging the FREELLM apis, etc, to review each workflow, extract its log and verify end-to-end, checking for success but silent feailures, stale workflow hasnt been run ever, or hasnt been run in awhile.
 
