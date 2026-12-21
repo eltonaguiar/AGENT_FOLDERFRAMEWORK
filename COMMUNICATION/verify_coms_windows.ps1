@@ -28,7 +28,7 @@
 
 param(
     [string]$Agent = "verify",
-    [string]$Coms  = "E:\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1",
+    [string]$Coms  = "%USERPROFILE%\repos\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1",
     [string]$Broker = "192.168.2.52",
     [int]$Port = 1883
 )

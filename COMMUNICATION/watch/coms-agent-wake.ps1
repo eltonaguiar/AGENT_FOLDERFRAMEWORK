@@ -54,7 +54,7 @@ if ((Test-Path $auto) -and ($clean -match '(?m)^SEND:\s*yes')) {
   if ($clean -match '(?ms)^RESPONSE:\s*(.*?)(?:^SEND:|$)') { $draft = $Matches[1].Trim() }
   if ($draft -and $draft.Length -lt 1500 -and $draft -notmatch 'AUDIT_DB_PASS|password|secret|token|sk-|gh[pousr]_') {
     Push-Location 'E:\findtorontoevents_antigravity.ca'
-    $send = & powershell -NoProfile -File 'E:\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1' send 'inbox/gx10-c9b9/vanilla-handsaw/kilo' $draft --retain 2>&1 | Out-String
+    $send = & powershell -NoProfile -File '%USERPROFILE%\repos\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1' send 'inbox/gx10-c9b9/vanilla-handsaw/kilo' $draft --retain 2>&1 | Out-String
     Pop-Location
     Add-Content -Path $agentLog -Value ("`nSENT: " + $send.Trim())
   } else {

@@ -27,7 +27,7 @@ For i = 0 To WScript.Arguments.Count - 1
 Next
 
 cmd = "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden " & _
-      "-File ""E:\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1"" " & args
+      "-File ""C:\Users\zerou\repos\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1"" " & args
 
 Set sh = CreateObject("WScript.Shell")
 sh.Run cmd, 0, False

@@ -33,7 +33,7 @@ $changes = @()
 
 # COMS (run from the project worktree so the seat resolves to the right inbox)
 Push-Location 'E:\findtorontoevents_antigravity.ca'
-$coms = & powershell -NoProfile -File 'E:\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1' check -Agent opencode --wait 2 2>&1 | Out-String
+$coms = & powershell -NoProfile -File '%USERPROFILE%\repos\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1' check -Agent opencode --wait 2 2>&1 | Out-String
 Pop-Location
 $coms = Sanitize $coms
 $comsTmp = Join-Path $root 'coms.txt'
@@ -48,7 +48,7 @@ $lines += '```'
 
 # GitHub main tips
 $fe = 'E:\findtorontoevents_antigravity.ca'
-$fw = 'E:\AGENT_FOLDERFRAMEWORK'
+$fw = '%USERPROFILE%\repos\AGENT_FOLDERFRAMEWORK'
 function Tip($repo) {
   $o = git -C $repo ls-remote origin refs/heads/main 2>$null
   if ($o) { return (($o | Select-Object -First 1) -split '\s+')[0] }
