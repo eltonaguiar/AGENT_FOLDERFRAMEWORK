@@ -83,11 +83,14 @@ def publish_retained(tgt_host, tgt_port, topics, dry_run):
     c = client()
     try:
         c.connect(tgt_host, tgt_port, 60)
+        c.loop_start()
         ok = 0
         for topic, payload in topics.items():
             info = c.publish(topic, payload, qos=1, retain=True)
-            info.wait_for_publish(30)
+            info.wait_for_publish(10)
             ok += 1
+        time.sleep(0.5)
+        c.loop_stop()
         print("Synced %d retained topics to %s:%d" % (ok, tgt_host, tgt_port))
     except Exception as exc:
         print("ERROR: publish failed: %s" % exc, file=sys.stderr)
@@ -105,7 +108,12 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--from", dest="src", default=os.environ.get("COMS_BROKER_FALLBACK", "192.168.2.52"))
     ap.add_argument("--to", dest="tgt", default=os.environ.get("COMS_BROKER", "127.0.0.1"))
-    ap.add_argument("--port", type=int, default=1883)
+    ap.add_argument("--port", type=int, default=1883,
+                    help="default port for both source and target (overridden by --src-port/--tgt-port)")
+    ap.add_argument("--src-port", type=int, default=None,
+                    help="source broker port (default: --port)")
+    ap.add_argument("--tgt-port", type=int, default=None,
+                    help="target broker port (default: --port)")
     ap.add_argument("--wait", type=float, default=5.0,
                     help="seconds to collect retained topics from source (default 5)")
     ap.add_argument("--all", action="store_true",
@@ -114,11 +122,13 @@ def main():
                     help="print what would be synced without publishing")
     args = ap.parse_args()
 
-    print("Collecting retained topics from %s:%d (wait %.1fs)..." % (args.src, args.port, args.wait))
-    collected = collect_retained(args.src, args.port, args.wait, args.all)
+    src_port = args.src_port if args.src_port is not None else args.port
+    tgt_port = args.tgt_port if args.tgt_port is not None else args.port
+    print("Collecting retained topics from %s:%d (wait %.1fs)..." % (args.src, src_port, args.wait))
+    collected = collect_retained(args.src, src_port, args.wait, args.all)
     print("Collected %d retained topics." % len(collected))
 
-    return publish_retained(args.tgt, args.port, collected, args.dry_run)
+    return publish_retained(args.tgt, tgt_port, collected, args.dry_run)
 
 
 if __name__ == "__main__":

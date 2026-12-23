@@ -157,11 +157,17 @@ Implemented in this repo (branch `swarm/coms-ha-impl`):
 - `mosquitto_bridge_linux.conf.example` — bridge config for the Linux secondary.
 - `mosquitto_bridge_windows.conf.example` — bridge config for the Windows primary.
 
+Implemented:
+
+- Client fallback logic in `coms.ps1` and `coms` (COMS_BROKER_FALLBACK retry with
+  30s cooldown state file).
+- `mqtt_bus.yaml` fallback address field (`fallback_broker`, `fallback_port`).
+- Automated test: `COMMUNICATION/test_failover.py` (see below).
+
 Not yet implemented (future work):
 
-- Client fallback logic in `coms.ps1` and `coms` (COMS_BROKER_FALLBACK retry).
-- `mqtt_bus.yaml` fallback address field.
-- Automated test for failover scenario.
+- mosquitto on Linux secondary + bridge config (deployment steps remain).
+- Authn/ACL and message envelope are optional.
 
 ## Implementation steps (remaining)
 

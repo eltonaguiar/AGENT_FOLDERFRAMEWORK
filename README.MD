@@ -766,12 +766,14 @@ folderframework/                    # canonical template (recommended starting p
 └── v2/                               # second-pass cross-review drop
 ```
 
-Other versions:
+Other versions (archived under `archive/`):
 
-- `folderframework/` — original scaffold (v1).
-- `folderframework-v2/` — second pass.
-- `folderframework-v4/` — domain-specific execution (GHACTIONS) with excellent
+- `archive/folderframework-v2/` — second pass.
+- `archive/folderframework-v4/` — domain-specific execution (GHACTIONS) with excellent
   PLAN.md and evidence index.
+- `archive/DATA/`, `archive/RESEARCH/` — moved from root for tidiness.
+
+Sample run outputs live under `FOLDERFRAMEWORK_runs/`.
 
 **Recommended starting point:** `folderframework/` with its `swarm_librarian.py`.
 

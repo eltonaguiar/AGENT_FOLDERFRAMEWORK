@@ -12,6 +12,38 @@ set -uo pipefail
 
 BROKER="${COMS_BROKER:-127.0.0.1}"
 PORT="${COMS_PORT:-1883}"
+BROKER_FALLBACK="${COMS_BROKER_FALLBACK:-}"
+PORT_FALLBACK="${COMS_PORT_FALLBACK:-$PORT}"
+
+broker_probe() {
+  timeout 2 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null
+}
+
+resolve_broker() {
+  # Client-side failover: try primary first; on failure use fallback (if set).
+  # Cooldown file avoids hammering a down primary on every invocation.
+  [[ -z "$BROKER_FALLBACK" ]] && return 0
+  local state_file="${HOME}/.coms/broker_state"
+  local now last_fail=0
+  now=$(date +%s)
+  if [[ -f "$state_file" ]]; then last_fail=$(cat "$state_file" 2>/dev/null || echo 0); fi
+  if (( now - last_fail < 30 )); then
+    if broker_probe "$BROKER_FALLBACK" "$PORT_FALLBACK"; then
+      BROKER="$BROKER_FALLBACK"; PORT="$PORT_FALLBACK"
+    fi
+    return 0
+  fi
+  if broker_probe "$BROKER" "$PORT"; then
+    rm -f "$state_file"
+    return 0
+  fi
+  echo "$now" > "$state_file" 2>/dev/null || true
+  if broker_probe "$BROKER_FALLBACK" "$PORT_FALLBACK"; then
+    BROKER="$BROKER_FALLBACK"; PORT="$PORT_FALLBACK"
+    echo "primary broker unreachable; using fallback $BROKER:$PORT" >&2
+  fi
+  return 0
+}
 # H4: optional broker auth/TLS from env (anonymous trusted LAN by default). Set
 # COMS_USER/COMS_PASS for credentials and COMS_TLS=1 for TLS (optionally
 # COMS_CAFILE for a custom CA). Secrets come from env ONLY, never files or the
@@ -960,6 +992,7 @@ EOF
 }
 
 main() {
+  resolve_broker
   local cmd="${1:-menu}"
   shift || true
   case "$cmd" in

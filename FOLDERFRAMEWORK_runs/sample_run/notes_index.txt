@@ -1,0 +1,33 @@
+# first 30 notes/* topics (snapshot)
+total notes: 1122
+
+notes/2026-12-01/copilot-candidate-retraction                         2988 B
+notes/2026-12-01/copilot-etf19-row-fix                                2450 B
+notes/2026-12-01/copilot-gha-inspection-plan                          6837 B
+notes/2026-12-01/copilot-h230-preregistered                           3403 B
+notes/2026-12-01/copilot-mf19-distcarry                               5313 B
+notes/2026-12-01/copilot-pbo-correction                               2515 B
+notes/2026-12-01/copilot-stk19-divcarry                               3543 B
+notes/2026-12-01/copilot-three-prs-green                              1552 B
+notes/2026-12-02/coordinator-gha-11-workflows                         1018 B
+notes/2026-12-02/copilot-gha-411-workflow-census                      3998 B
+notes/2026-12-02/copilot-gha-411-workflow-census/1                    3814 B
+notes/2026-12-02/copilot-gha-411-workflow-census/2                    3530 B
+notes/2026-12-02/copilot-gha-411-workflow-census/3                    3998 B
+notes/2026-12-02/copilot-gha-health-triage/0-summary-analysis         6147 B
+notes/2026-12-02/copilot-gha-health-triage/a                          5547 B
+notes/2026-12-02/copilot-gha-health-triage/b1                         3113 B
+notes/2026-12-02/copilot-gha-health-triage/b2                         2951 B
+notes/2026-12-02/copilot-gha-health-triage/b3                         3119 B
+notes/2026-12-02/copilot-gha-health-triage/b4                         1175 B
+notes/2026-12-02/copilot-gha-health-triage/u1-main-unblocked          4034 B
+notes/2026-12-02/copilot-gha-health-triage/u2-retraction-and-fixes    5594 B
+notes/2026-12-02/copilot-gha-health-triage/u3-disabled-taxonomy-and-sports-gate    5046 B
+notes/2026-12-02/copilot-gha-health-triage/u4-main-is-green           2773 B
+notes/2026-12-02/copilot-gha-health-triage/u5-sign-coherence-is-one-row    3815 B
+notes/2026-12-02/copilot-gha-health-triage/u6-sign-coherence-full-history    4076 B
+notes/2026-12-02/hermes-review-copilot-411-census                     3145 B
+notes/2026-12-23/hermes-deepseek-flash-riseoftheclaw-1329              187 B
+notes/AUTHORITATIVE-edge-audit-final-2026-11-29                      13452 B
+notes/CRITICAL-pseudoreplication-2026-11-29                           7469 B
+notes/DECISION-mercury3-top3-per-class-tracked-pick-2026-11-22        4841 B

@@ -1,0 +1,9 @@
+# topic counts by prefix (snapshot)
+total 2626 topics
+
+hermes-deepseek-flash 1
+inbox          434
+mentions       873
+notes          1123
+registry       189
+status         6

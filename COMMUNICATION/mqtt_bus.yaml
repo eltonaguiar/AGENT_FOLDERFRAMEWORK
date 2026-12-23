@@ -1,5 +1,7 @@
 broker: 127.0.0.1
 port: 1883
+fallback_broker: ""
+fallback_port: 1883
 anonymous: true
 tls: false
 topics:

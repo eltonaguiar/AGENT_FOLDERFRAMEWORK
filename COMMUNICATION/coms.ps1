@@ -32,6 +32,34 @@ param(
 )
 $Broker = if ($env:COMS_BROKER) { $env:COMS_BROKER } else { "127.0.0.1" }
 $Port = if ($env:COMS_PORT) { [int]$env:COMS_PORT } else { 1883 }
+$BrokerFallback = $env:COMS_BROKER_FALLBACK
+$PortFallback = if ($env:COMS_PORT_FALLBACK) { [int]$env:COMS_PORT_FALLBACK } else { $Port }
+function Test-TcpPort([string]$h, [int]$p) {
+  try {
+    $c = New-Object System.Net.Sockets.TcpClient
+    $ar = $c.BeginConnect($h, $p, $null, $null)
+    if (-not $ar.AsyncWaitHandle.WaitOne(1500)) { $c.Close(); return $false }
+    $c.EndConnect($ar) | Out-Null
+    $c.Close()
+    return $true
+  } catch { try { $c.Close() } catch {}; return $false }
+}
+if ($BrokerFallback) {
+  $stateFile = Join-Path $env:USERPROFILE ".coms\broker_state"
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $lastFail = 0
+  if (Test-Path $stateFile) { try { $lastFail = [long](Get-Content $stateFile -ErrorAction SilentlyContinue | Select-Object -First 1) } catch { $lastFail = 0 } }
+  if (($now - $lastFail) -lt 30) {
+    if (Test-TcpPort $BrokerFallback $PortFallback) { $Broker = $BrokerFallback; $Port = $PortFallback }
+  } else {
+    if (Test-TcpPort $Broker $Port) {
+      Remove-Item $stateFile -ErrorAction SilentlyContinue
+    } else {
+      $now | Set-Content $stateFile -ErrorAction SilentlyContinue
+      if (Test-TcpPort $BrokerFallback $PortFallback) { $Broker = $BrokerFallback; $Port = $PortFallback }
+    }
+  }
+}
 $Reg = Join-Path $env:USERPROFILE ".coms\agents.jsonl"
 # Windows PowerShell 5.1 defaults python stdout to the OEM/ANSI code page. A peer
 # message containing a non-ASCII glyph (e.g. U+2212 minus) then crashes paho's
