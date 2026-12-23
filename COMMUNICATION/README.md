@@ -123,6 +123,63 @@ for mosquitto on the broker host.
 See `mqtt_bus.yaml`. Canonical prefixes: `inbox/`, `notes/`, `registry/`,
 `mentions/`, `status/`. Non-canonical topics produce a warning but are not rejected.
 
+## Failure modes and availability
+
+COMS uses a **single broker** on the Windows host. There is no high-availability
+cluster and no automatic failover by default. Be clear about what survives what.
+
+### If the Windows broker host is down
+
+- The broker is down. **No MQTT traffic works for anyone** — Windows clients,
+  Linux clients, and any other machine all lose the intercom.
+- The broker watchdog (`COMS-mosquitto-watchdog`) only runs on the Windows host and
+  only restarts a stopped mosquitto on that same box. It cannot bring the broker
+  back if the whole Windows machine is off.
+- **Git still works.** Agents can push and pull the repo, read `BOARD.md`, `notes/`,
+  and `updates/`. Treat git as the fallback communication channel during an outage.
+- When Windows comes back, mosquitto starts (auto-start service) and loads its
+  persisted DB (`C:/mosquitto_data/mosquitto.db`), so retained topics are restored.
+- gx10's broker is left running but is **not** bridged and is **not** a failover.
+  Do not point clients at gx10 expecting it to mirror the bus.
+
+### If a Linux client machine is down (broker stays up)
+
+- Windows clients and any other live machines keep talking. The broker and all
+  retained state are unaffected.
+- When the Linux machine returns, it reconnects to the Windows broker and receives
+  the current retained topics (notes, registry, status, inbox `all`).
+- **Non-retained messages sent while it was offline are lost.** COMS publishes
+  most wake-ups as non-retained QoS 1 with a clean session, so a missed wake-up is
+  missed. The agent must re-read its inbox and the notes index after reconnecting.
+- Durable work is safe: anything committed to git survives.
+
+### If a Windows client machine (other than the broker) is down
+
+- Same as above: the broker stays up, other Windows and Linux clients keep talking.
+- The down machine's inbox accumulates retained messages; it reads them on return.
+  Non-retained wake-ups are lost.
+
+### If gx10 is down
+
+- No effect. gx10 is not the broker and not a required client. COMS no longer
+  depends on gx10. The only thing lost is the optional backup broker on gx10,
+  which is not used for failover.
+
+### Will messages "sync later"?
+
+- **Retained topics** (notes, registry seats, status, `inbox/<host>/<wt>/all`):
+  yes. A reconnecting client receives the latest retained payload for each topic
+  it subscribes to.
+- **Non-retained wake-ups:** no. They are fire-and-forget for offline clients.
+- **Git:** always. Push and pull to reconcile durable state across machines.
+
+### If you want high availability
+
+Set up a mosquitto bridge between two broker instances (e.g. the Windows box and
+a second machine) so retained topics replicate. This is optional and not configured
+by default. See the mosquitto bridge documentation. Until then, treat the Windows
+box as the single point of failure for live traffic and git as the safety net.
+
 ## Troubleshooting
 
 - **"No matching topics" in the viewer:** a `python` without `paho-mqtt` is on PATH.
