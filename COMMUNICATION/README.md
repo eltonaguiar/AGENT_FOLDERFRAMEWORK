@@ -34,6 +34,8 @@ the intercom (live wake-ups). The broker holds retained messages for the fleet.
   mosquitto running. Script: `coms_mosquitto_watchdog.ps1`.
 - **gx10 (192.168.2.52)** is no longer required. Its broker is left running as a
   non-required backup. All defaults point at `127.0.0.1`.
+- **High availability:** see `COMS_HA_FAILOVER.md` for the optional HA fan-out design
+  (secondary broker + bridge + client fallback + resync). Not configured by default.
 
 ## Linux side (how it works)
 
@@ -175,10 +177,25 @@ cluster and no automatic failover by default. Be clear about what survives what.
 
 ### If you want high availability
 
-Set up a mosquitto bridge between two broker instances (e.g. the Windows box and
-a second machine) so retained topics replicate. This is optional and not configured
-by default. See the mosquitto bridge documentation. Until then, treat the Windows
-box as the single point of failure for live traffic and git as the safety net.
+See `COMS_HA_FAILOVER.md` for the full design. Summary:
+
+- Run a secondary mosquitto broker on a second machine (Linux).
+- Configure a **bidirectional bridge** between the Windows primary and the Linux
+  secondary for `inbox/#`, `notes/#`, `registry/#`, `mentions/#`, `status/#` so
+  retained topics replicate.
+- Add a fallback broker address to clients (`COMS_BROKER_FALLBACK`); clients try
+  the Windows primary first and fall back to the Linux secondary on failure.
+- During a partition, each side publishes to its local broker; retained topics
+  accumulate there.
+- When Windows returns, the bridge reconnects and replicates; a sync script
+  (`coms_sync.py`) re-publishes any retained topics that did not replicate.
+- Non-retained wake-ups are lost during a partition (acceptable, same as today).
+- This is HA fan-out, not a true cluster: no session migration, eventual
+  consistency, brief gap on failover. Split-brain is possible on a network
+  partition; mitigated by last-writer-wins plus timestamps in payloads.
+
+Until HA is configured, treat the Windows box as the single point of failure
+for live traffic and git as the safety net.
 
 ## Troubleshooting
 
