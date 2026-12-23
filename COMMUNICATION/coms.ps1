@@ -41,6 +41,44 @@ $env:PYTHONIOENCODING = "utf-8"
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 try { $OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
+# Resolve a Python interpreter that actually has paho-mqtt. On this host the bare
+# `python` on PATH points at the actions-runner 3.11 build, which has no paho,
+# so every COMS command that shells out to python fails. Enumerate installed
+# interpreters via `py -0p` once (instead of probing fixed versions), pick the
+# first that can import paho.mqtt.client, then prepend its directory to PATH so
+# bare `python` and child processes resolve to it too. Keep a thin `python`
+# function as a fallback for in-script calls.
+$script:PyExe = $null
+$pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+if ($pyLauncher) {
+  $candidates = @()
+  try { $candidates = & $pyLauncher.Source "-0p" 2>$null } catch { $candidates = @() }
+  foreach ($line in $candidates) {
+    if ($line -match '(\S+\\python\.exe)\s*$') {
+      $cand = $Matches[1]
+      if (Test-Path $cand) {
+        & $cand -c "import paho.mqtt.client" 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $script:PyExe = $cand; break }
+      }
+    }
+  }
+}
+if (-not $script:PyExe) {
+  $pc = Get-Command python -ErrorAction SilentlyContinue
+  if ($pc) {
+    & $pc.Source -c "import paho.mqtt.client" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { $script:PyExe = $pc.Source }
+  }
+}
+if (-not $script:PyExe) {
+  [Console]::Error.WriteLine("ERROR: no Python interpreter with paho-mqtt found; install Python 3.10+ and 'pip install paho-mqtt'")
+  exit 2
+}
+# Make bare `python` and any child process resolve to the chosen interpreter.
+$pyDir = Split-Path $script:PyExe -Parent
+if ($env:PATH -notlike "*$pyDir*") { $env:PATH = "$pyDir;$env:PATH" }
+function python { & $script:PyExe @args }
+
 function Slug([string]$s) {
   $t = $s.ToLower() -replace '[^a-z0-9_-]', '-'
   return $t.Trim('-')

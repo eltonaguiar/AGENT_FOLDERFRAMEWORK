@@ -28,12 +28,39 @@
 
 param(
     [string]$Agent = "verify",
-    [string]$Coms  = "%USERPROFILE%\repos\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1",
+    [string]$Coms  = "$env:USERPROFILE\repos\AGENT_FOLDERFRAMEWORK\COMMUNICATION\coms.ps1",
     [string]$Broker = "127.0.0.1",
     [int]$Port = 1883
 )
 
 $ErrorActionPreference = "Continue"
+# Resolve a Python interpreter that has paho-mqtt (bare `python` may not).
+$script:PyExe = $null
+$pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+if ($pyLauncher) {
+    $candidates = @()
+    try { $candidates = & $pyLauncher.Source "-0p" 2>$null } catch { $candidates = @() }
+    foreach ($line in $candidates) {
+        if ($line -match '(\S+\\python\.exe)\s*$') {
+            $cand = $Matches[1]
+            if (Test-Path $cand) {
+                & $cand -c "import paho.mqtt.client" 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0) { $script:PyExe = $cand; break }
+            }
+        }
+    }
+}
+if (-not $script:PyExe) {
+    $pc = Get-Command python -ErrorAction SilentlyContinue
+    if ($pc) {
+        & $pc.Source -c "import paho.mqtt.client" 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $script:PyExe = $pc.Source }
+    }
+}
+if (-not $script:PyExe) { Write-Host "no Python with paho-mqtt found"; exit 2 }
+$pyDir = Split-Path $script:PyExe -Parent
+if ($env:PATH -notlike "*$pyDir*") { $env:PATH = "$pyDir;$env:PATH" }
+function python { & $script:PyExe @args }
 $results = @()
 $written = @()   # retained topics this script writes; all cleared at the end
 
