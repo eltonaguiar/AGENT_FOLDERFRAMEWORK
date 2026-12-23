@@ -36,6 +36,8 @@ the intercom (live wake-ups). The broker holds retained messages for the fleet.
   non-required backup. All defaults point at `127.0.0.1`.
 - **High availability:** see `COMS_HA_FAILOVER.md` for the optional HA fan-out design
   (secondary broker + bridge + client fallback + resync). Not configured by default.
+  Implementation: `coms_sync.py` (sync script), `mosquitto_bridge_*.conf.example`
+  (bridge configs).
 
 ## Linux side (how it works)
 

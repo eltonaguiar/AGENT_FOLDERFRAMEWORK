@@ -27,7 +27,7 @@ Similarl for pull requests, the repo name folder, then each PR # , etc.
 
 **Swarm / Isolated-Worktree Framework** for multi-agent collaboration on the findtorontoevents.ca codebase (and reusable for other projects).
 
-**Division of concerns:** this framework owns *placement, isolation and handoff* - see [`MULTI_AGENT_COORDINATION.md`](MULTI_AGENT_COORDINATION.md). *Behaviour* rules belong to each agent's own rules file, not to this repo - see [`RULES_LAYER.md`](RULES_LAYER.md), which also explains why a rules file is context and not enforcement.
+**Division of concerns:** this framework owns *placement, isolation and handoff* - see [`docs/MULTI_AGENT_COORDINATION.md`](docs/MULTI_AGENT_COORDINATION.md). *Behaviour* rules belong to each agent's own rules file, not to this repo - see [`docs/RULES_LAYER.md`](docs/RULES_LAYER.md), which also explains why a rules file is context and not enforcement.
 
 ## TL;DR
 
@@ -289,7 +289,7 @@ Also see `COMMUNICATION/AGENT_PROMPT.md`, `COMMUNICATION/mqtt_bus.yaml`, and `CO
 
 ### Per-agent inbox
 
-A machine is not an inbox. Linux has several worktrees (`auditpage`, `auditpage-v2`, `folderframework-v3`, …) and several agents inside each one. If they all subscribe to `mentions/linux`, they wake each other. Each agent therefore owns one topic and subscribes only to that topic, plus its subtree broadcast and `mentions/all`.
+A machine is not an inbox. Linux has several worktrees (`auditpage`, `auditpage-v2`, `folderframework`, …) and several agents inside each one. If they all subscribe to `mentions/linux`, they wake each other. Each agent therefore owns one topic and subscribes only to that topic, plus its subtree broadcast and `mentions/all`.
 
 Identity is three labels:
 
@@ -648,7 +648,7 @@ The agents did a solid job materializing the framework you described. The root `
 The goal is **strict on placement and required artifacts, loose on content**.
 
 **1. Make the scaffold the single source of truth (do this first)**
-- Promote `folderframework-v3`’s `2026-11-16-SWARM/` layout as the only allowed structure.
+- Promote `folderframework`’s `2026-11-16-SWARM/` layout as the only allowed structure.
 - Extend `swarm_librarian.py scaffold` so it is the *only* way to create a new swarm folder.
 - Add a `--domains` flag so domains are configurable:
   ```bash
@@ -699,7 +699,7 @@ Change the hard-coded lists to a config file (`swarm_config.yaml`) or command-li
 
 ### Recommended Immediate Fixes
 
-1. Declare `folderframework-v3` + its `swarm_librarian.py` as the canonical template.
+1. Declare `folderframework` + its `swarm_librarian.py` as the canonical template.
 2. Add the `validate` and `--domains` features to the librarian.
 3. Write a one-page `AGENT_PROMPT.md` that every future agent must receive.
 4. Move `v4`’s excellent GHACTIONS work into a proper dated SWARM structure so it matches the others.

@@ -1,0 +1,34 @@
+# mosquitto_bridge_linux.conf.example
+# Example bridge configuration for the Linux SECONDARY broker.
+# Copy the relevant lines into /etc/mosquitto/mosquitto.conf (or a conf.d file)
+# on the Linux box, then restart mosquitto.
+#
+# This bridges the Linux broker to the Windows PRIMARY broker so retained
+# topics replicate in both directions (HA fan-out pattern).
+#
+# Replace 192.168.2.32 with the actual Windows broker IP.
+
+# --- persistence (required for retained messages to survive restarts) ---
+persistence true
+persistence_location /var/lib/mosquitto/
+
+# --- listener ---
+listener 1883 0.0.0.0
+allow_anonymous true
+
+# --- bridge to Windows primary ---
+connection bridge-to-windows
+address 192.168.2.32:1883
+topic inbox/# both 1
+topic notes/# both 1
+topic registry/# both 1
+topic mentions/# both 1
+topic status/# both 1
+bridge_protocol_version mqttv311
+cleansession false
+try_private true
+notifications false
+restart_timeout 10
+# unique client id per direction to avoid loops
+remote_clientid coms-bridge-linux-to-windows
+local_clientid coms-bridge-linux-local

@@ -115,16 +115,33 @@ broker with retain=True.
 - Do not run two primaries with a shared VIP unless you also add quorum (etcd/Keepalived).
   For COMS's scale, the simpler "primary + fallback + bridge + resync" is enough.
 
-## Implementation steps
+## Implementation status
+
+Implemented in this repo (branch `swarm/coms-ha-impl`):
+
+- `coms_sync.py` — sync script that reads all retained topics from the source
+  broker and republishes them to the target broker (last-writer-wins). Supports
+  `--from`, `--to`, `--port`, `--wait`, `--all`, `--dry-run`. Filters to canonical
+  COMS prefixes by default.
+- `mosquitto_bridge_linux.conf.example` — bridge config for the Linux secondary.
+- `mosquitto_bridge_windows.conf.example` — bridge config for the Windows primary.
+
+Not yet implemented (future work):
+
+- Client fallback logic in `coms.ps1` and `coms` (COMS_BROKER_FALLBACK retry).
+- `mqtt_bus.yaml` fallback address field.
+- Automated test for failover scenario.
+
+## Implementation steps (remaining)
 
 1. Install mosquitto on the Linux box (`sudo apt install mosquitto`).
 2. Enable persistence on Linux (`persistence true`, `persistence_location /var/lib/mosquitto/`).
-3. Add bridge config on both brokers (see section 2). Restart both.
+3. Add bridge config on both brokers (see the `.conf.example` files). Restart both.
 4. Update `coms.ps1` and `coms` to support `COMS_BROKER_FALLBACK` and retry logic.
-5. Write the sync script (`coms_sync.py`) for the reconnect case.
-6. Update `mqtt_bus.yaml` and README with the fallback address.
-7. Test: stop Windows broker, verify Linux clients still talk; restart Windows, run
-   sync, verify retained topics merged.
+5. Update `mqtt_bus.yaml` and README with the fallback address.
+6. Test: stop Windows broker, verify Linux clients still talk; restart Windows, run
+   `python coms_sync.py --from <linux-ip> --to <windows-ip>`, verify retained
+   topics merged.
 
 ## Limitations
 

@@ -5,11 +5,11 @@ how worktrees are named, how agents are isolated, and how work is handed off.
 
 Behaviour rules — how an agent should reason, review, or ask before acting — do
 **not** live here. They live in each agent's own rules file. See
-[`RULES_LAYER.md`](RULES_LAYER.md) for which file each tool reads and why a rules
+[`docs/RULES_LAYER.md`](docs/RULES_LAYER.md) for which file each tool reads and why a rules
 file is context rather than enforcement.
 
 The long-form reasoning behind these rules is in
-[`MULTI_AGENT_COORDINATION_ADVISORY.md`](MULTI_AGENT_COORDINATION_ADVISORY.md).
+[`docs/MULTI_AGENT_COORDINATION_ADVISORY.md`](docs/MULTI_AGENT_COORDINATION_ADVISORY.md).
 
 ## 1. Placement — where artifacts go
 

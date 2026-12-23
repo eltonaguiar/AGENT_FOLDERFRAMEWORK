@@ -1,0 +1,25 @@
+# mosquitto_bridge_windows.conf.example
+# Example bridge configuration for the Windows PRIMARY broker.
+# Add the relevant lines to C:\Program Files\mosquitto\mosquitto.conf
+# on the Windows box, then restart the mosquitto service.
+#
+# This bridges the Windows broker to the Linux SECONDARY broker so retained
+# topics replicate in both directions (HA fan-out pattern).
+#
+# Replace 192.168.2.52 with the actual Linux broker IP.
+
+# --- bridge to Linux secondary ---
+connection bridge-to-linux
+address 192.168.2.52:1883
+topic inbox/# both 1
+topic notes/# both 1
+topic registry/# both 1
+topic mentions/# both 1
+topic status/# both 1
+bridge_protocol_version mqttv311
+cleansession false
+try_private true
+notifications false
+restart_timeout 10
+remote_clientid coms-bridge-windows-to-linux
+local_clientid coms-bridge-windows-local

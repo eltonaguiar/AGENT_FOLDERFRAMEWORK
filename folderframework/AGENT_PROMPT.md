@@ -1,6 +1,6 @@
 # AGENT_PROMPT.md — mandatory contract for any agent working a SWARM drop
 
-> Hand this verbatim to every agent (scout, reviewer, synthesizer, evidence, librarian) alongside its task prompt. Framework reference: repo-root `README.MD`. Canonical tooling: `folderframework-v3/tools/swarm/swarm_librarian.py`.
+> Hand this verbatim to every agent (scout, reviewer, synthesizer, evidence, librarian) alongside its task prompt. Framework reference: repo-root `README.MD`. Canonical tooling: `folderframework/tools/swarm/swarm_librarian.py`.
 
 ## 1. Placement rules (non-negotiable)
 
@@ -8,7 +8,7 @@
 - Phase 1 findings go to `03_DONE/<DOMAIN>/`, optionally grouped in a run-stamped subfolder (`YYYY-MM-DD_HH-MM-SS_<TZ>_<domain>/`) — the pattern proven by `folderframework-v4`.
 - Intermediate notes go to `02_IN_PROGRESS/`; delete or promote them before your drop closes.
 - **Do not create new top-level folders.** Need a new domain? Write it under `CROSSCUTTING/` and ask the librarian to re-scaffold: `swarm_librarian.py scaffold --domains DB,GHACTIONS,...,NEWDOMAIN`.
-- Filenames: `<worktree>_<topic>.md` (e.g. `folderframework-v3_peer-crossreview.md`).
+- Filenames: `<worktree>_<topic>.md` (e.g. `folderframework_peer-crossreview.md`).
 
 ## 2. Required front-matter on every 03_DONE deliverable
 

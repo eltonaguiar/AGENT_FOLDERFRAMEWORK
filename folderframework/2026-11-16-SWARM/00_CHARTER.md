@@ -1,58 +1,61 @@
-# 00_CHARTER — 2026-11-16 audit hygiene swarm
+# 00_CHARTER — Swarm 2026-11-16 (audit-system hygiene)
 
-## Success criteria
+**Status:** template — fill roster + tick checklist before Phase 1 launches.
+**Target codebase:** `eltonaguiar/findtorontoevents_antigravity.ca` (findtorontoevents.ca / tdotevent.ca / torontoevent.net).
 
-1. Ghost-row claims on the audit surface match `audit_dashboard/data/db_health.json` (`checks.ghost_rows.data.total_ghost_rows`), not the boolean `ok` / `threshold_pass` flags.
-2. Open-bloat claims distinguish `trading_picks.open_count` from `trading_picks.active_count`.
-3. Money-Ready panel renders from `audit_dashboard/data/money_ready_verdict.json` and labels every tile with `n`. An empty `summary.money_ready` must display as empty, not as "No data" caused by invalid JSON.
-4. Prediction-market PnL, if shown, uses contract prices via `_snapshot_prediction_market_entry`. Feeds stay shadow-only until a human greenlight. No real-money sizing.
-5. A fresh agent can execute the plan from this folder plus the source repo, without chat history.
+## 1. Scope
 
-## Out of scope
+Audit-system hygiene across four domains: **DB** (pick ledger integrity), **GHACTIONS** (workflow/deploy gaps), **AUDIT** (dashboard truthfulness), **PREDICTION** (prediction-market feeds), plus **CROSSCUTTING** for anything spanning domains.
 
-- Real-money sizing. Gates remain: DSR>0.95, PBO<0.05, WFE>60%, live-Sharpe>0.5, n>=100, plus explicit human greenlight.
-- Prediction-market copy trading (Kalshi/Polymarket). Rejected: zero-sum, adverse selection, fees, size mismatch.
-- Promoting prediction markets out of shadow. Recorded PBO is 0.603.
-- Force-push, shared working directories, or editing another agent's review file.
-- Committing `.env`, keys, or database dumps.
+## 2. Success criteria (verifiable, evidence-linked)
 
-## Known live surfaces
+| # | Criterion | How verified |
+|---|-----------|--------------|
+| S1 | Ghost-row claim on the audit dashboard matches the live `db_health.json` figure (claimed: 22,947; dashboard reportedly shows "0") | curl `/audit/data/dashboard_data.json` + inspect `db_health.json` generator |
+| S2 | Open-bloat figure reconciled: 91k "open" rows vs 21 actually-active picks | DB query result pasted in evidence |
+| S3 | Money-Ready panel renders live data — no "No data" empty state on the live audit page | live URL check + screenshot |
+| S4 | `dashboard_data.json` is strict JSON — no `Infinity`/`NaN` literals | parse with stdlib `json` |
+| S5 | Prediction-market PnL uses contract prices (not spot), or the section is explicitly shadow-only | code pointer + sample calc |
+| S6 | Every audit-page KPI tile is labeled with its sample size `n` | live URL check |
 
-- https://findtorontoevents.ca/audit/
-- https://findtorontoevents.ca/audit/pick_funnel.html
-- https://findtorontoevents.ca/audit/data/money_ready_verdict.json
-- https://github.com/eltonaguiar/findtorontoevents_antigravity.ca
+## 3. Non-goals (out of scope)
 
-## Key files (source repo)
+- No real-money sizing changes — `real_money.html` Lopez de Prado gates stay authoritative (DSR>0.95, PBO<0.05, WFE>60%, live-Sharpe>0.5, n≥100).
+- No mass stale-workflow deletion ("235 stale workflows" was a sampling artifact; trigger-aware counts are ~20+12).
+- No force-pushes, no history rewrites, no merging of `07_final_review4` output without human/merge-agent sign-off.
+- No changes to production scan logic; findings only until Phase 5 plan is approved.
 
-- `audit_dashboard/data/db_health.json`
-- `audit_dashboard/data/money_ready_verdict.json`
-- `audit_dashboard/pick_funnel.html`
-- `audit_dashboard/strategy_perf_by_class.html`
+## 4. Known live URLs / key files
+
+URLs:
+- `https://findtorontoevents.ca/audit/` (mirrors: tdotevent.ca, torontoevent.net)
+- `https://findtorontoevents.ca/audit/data/dashboard_data.json`
+- `https://findtorontoevents.ca/audit/benchmark_proof.html`
+
+Key files (repo-relative):
+- `audit_trail/dashboard_generator.py`, `audit_trail/universal_pick_resolver.py`, `audit_trail/fetch_stock_prices.py`
+- `audit_dashboard/template.html`, `audit_dashboard/dashboard_enhancements.js`, `audit_dashboard/data/`
+- `alpha_engine/production_scanner.py`, `alpha_engine/config.py`
+- `prediction_market_agents/orchestrator.py`, `alpha_engine/polymarket_signals.py`, `alpha_engine/kalshi_signals.py`
 - `.github/workflows/audit-dashboard.yml`
-- `.github/workflows/prediction-market-agents.yml`
-- `.github/workflows/db-freshness-guardian.yml`
-- `audit_trail/universal_pick_resolver.py` (`_snapshot_prediction_market_entry`)
-- `audit_trail/dashboard_generator.py` (`_snapshot_prediction_market_entry`)
 
-## Roster (this drop)
+## 5. Agent roster
 
-| Role | Agent | Isolation |
-|------|-------|-----------|
-| Librarian + synthesizer | folderframework | This subfolder only |
-| Domain scouts | not assigned here | Own worktree subfolders |
+| Agent | Worktree / branch | Role | Domain | Status |
+|-------|-------------------|------|--------|--------|
+| TBD   | `../wt-db-agent`  | Scout | DB | ☐ |
+| TBD   | `../wt-gha-agent` | Scout | GHACTIONS | ☐ |
+| TBD   | `../wt-audit-agent` | Scout | AUDIT | ☐ |
+| TBD   | `../wt-pm-agent`  | Scout | PREDICTION | ☐ |
+| TBD   | — | Evidence agent (short-lived) | all | ☐ |
+| TBD   | — | Librarian | — | ☐ |
+| TBD   | — | Synthesizer | final_review3/4 | ☐ |
 
-## Rules
+## 6. Pre-final-review checklist (must be ticked before writing `04_final_review/`)
 
-- Artifacts over chat. Commit markdown and small redacted JSON only.
-- Evidence or the claim is invalid: file path, SHA, or live URL.
-- Agents never edit each other's files.
-- Disagreements in final_review3/4 resolve by evidence weight plus risk, not votes.
-- Timeout: a worktree with no commits after 6 hours is archived by the librarian, not deleted.
-
-## Checklist before writing a final_review
-
-- [ ] Cited at least one path or URL per claim
-- [ ] Did not edit another agent's file
-- [ ] Marked risk High/Med/Low
-- [ ] Stated what was not verified
+- [ ] Every claim in my deliverable has a path / SHA / URL / query result attached
+- [ ] I reviewed at least two other agents' `03_DONE/` deliverables
+- [ ] I checked the live site state today (not a cached copy)
+- [ ] I checked recent GitHub Actions runs for my domain's workflows
+- [ ] I inspected local uncommitted diffs / recent commits for relevant fixes already in flight
+- [ ] No secrets, full dumps, or generated dashboards committed
