@@ -88,6 +88,37 @@ try fallback, retry primary in the background.
 - Non-retained wake-ups sent during the partition are lost for anyone offline
   (acceptable, same as today).
 
+### Client failover with circuit breaker
+
+Clients implement a simple circuit breaker:
+
+1. **Closed (normal):** client connects to primary (Windows). On connection
+   failure, increment failure counter.
+2. **Open (failover):** after 3 consecutive failures, switch to fallback (Linux).
+   Keep probing primary every 30s with exponential backoff.
+3. **Half-open (recovery):** on primary probe success, send one test message,
+   verify ack, then switch back to primary.
+4. **Health probe:** test create/read/rename/delete on the broker (not just
+   "is the port open"). A broker that accepts connections but cannot publish
+   is unhealthy.
+
+### Idempotency on reconnect
+
+To avoid duplicate processing after a failover:
+
+- Each COMS message should carry a `msg_id` (ULID or UUID) in the payload.
+- Receivers maintain a local seen-set (in `~/.coms/seen_ids.jsonl`) and skip
+  already-processed `msg_id` values.
+- The sync script (`coms_sync.py`) uses topic-level last-writer-wins, so
+  duplicate retained topics are naturally deduplicated by topic name.
+
+### Dead-letter for failed messages
+
+If a message cannot be published after max retries (e.g., broker down during
+the entire retry window), write it to `~/.coms/dead_letter/` as a JSON file
+with the topic, payload, timestamp, and error. A later sync or manual review
+can replay these.
+
 ### 5. On Windows return (re-sync)
 
 When Windows comes back:
