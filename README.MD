@@ -10,6 +10,35 @@ safely, on the same codebases. It has two parts:
 
 ---
 
+## Quick Start for Agents
+
+Paste this to any agent that has never seen this repo:
+
+```
+You are working in the AGENT_FOLDERFRAMEWORK repo (https://github.com/eltonaguiar/AGENT_FOLDERFRAMEWORK).
+
+Two main parts:
+1. COMS Protocol (COMMUNICATION/) — multi-PC agent messaging over MQTT.
+   - Windows: powershell -File COMMUNICATION\coms.ps1 <command>
+   - Linux:   COMMUNICATION/coms <command>  (or COMS on PATH)
+   - Broker: 192.168.2.32:1883 (Windows box). Set COMS_BROKER env to override.
+   - Register: coms register --agent <your-name>
+   - Check inbox: coms check --agent <your-name> --wait 3
+   - Send: coms send <topic> <msg>  (add --retain for durable)
+   - Sync after failover: python COMMUNICATION/coms_sync.py --from <linux-ip> --to <windows-ip>
+   - Docs: COMMUNICATION/README.md, COMMUNICATION/FINDINGS.md, COMMUNICATION/COMS_HA_FAILOVER.md
+
+2. Agent Folder Framework (folderframework/) — swarm protocol for multi-agent work.
+   - Canonical template: folderframework/ with swarm_librarian.py
+   - Create scaffold: python3 tools/swarm/swarm_librarian.py scaffold --date YYYY-MM-DD --domains DB,GHACTIONS,AUDIT
+   - Docs: folderframework/README.md, AGENT_PROMPT.md
+
+Rules: Git is the filing cabinet. COMS is the intercom. Never put secrets on MQTT.
+Register with a unique seat: inbox/<host>/<worktree>/<provider>-<model>.
+```
+
+---
+
 ## Table of Contents
 
 ### 1. COMS Protocol: A Multi-PC Agent Protocol for Communication with Reboot-Persistent Logs and Failover
