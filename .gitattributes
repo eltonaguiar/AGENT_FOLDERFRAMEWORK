@@ -1,0 +1,4 @@
+# Force LF line endings for shell scripts (WSL/Linux agents run these directly).
+*.sh text eol=lf
+COMMUNICATION/coms text eol=lf
+COMMUNICATION/coms_bash.Tests.sh text eol=lf
