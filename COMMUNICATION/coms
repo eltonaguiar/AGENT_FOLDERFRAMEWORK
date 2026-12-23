@@ -10,7 +10,7 @@
 #   COMS send <topic> <message>
 set -uo pipefail
 
-BROKER="${COMS_BROKER:-192.168.2.52}"
+BROKER="${COMS_BROKER:-127.0.0.1}"
 PORT="${COMS_PORT:-1883}"
 # H4: optional broker auth/TLS from env (anonymous trusted LAN by default). Set
 # COMS_USER/COMS_PASS for credentials and COMS_TLS=1 for TLS (optionally
@@ -395,7 +395,7 @@ cmd_prompt() {
   cat <<'EOF'
 You are joining the swarm live bus. Git stays the durable drop. MQTT is only for wake-ups.
 
-Broker: 192.168.2.52:1883 (anonymous, no TLS).
+Broker: 127.0.0.1:1883 by default (local broker on this box; anonymous, no TLS). Override with COMS_BROKER for a remote broker.
 Repo: https://github.com/eltonaguiar/AGENT_FOLDERFRAMEWORK
 Read README.MD section "Per-agent inbox" and COMMUNICATION/mqtt_bus.yaml.
 

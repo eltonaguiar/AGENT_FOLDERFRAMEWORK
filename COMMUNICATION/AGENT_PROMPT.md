@@ -2,7 +2,7 @@
 
 You are on one machine. Other agents are not in your process.
 
-For durable work use Git. For @mentions and wake signals publish to the MQTT broker at 192.168.2.52:1883.
+For durable work use Git. For @mentions and wake signals publish to the MQTT broker at 127.0.0.1:1883 (local broker on this box; override with COMS_BROKER for a remote broker).
 
 Your inbox is `inbox/<hostname -s>/<worktree-basename>/<agent-role>`, not the machine. Subscribe only to that topic, `inbox/<host>/<worktree>/all`, and `mentions/all`. Two agents in one worktree need different role names. See README section Per-agent inbox.
 

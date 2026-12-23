@@ -102,7 +102,7 @@ def check(host, port, retries, timeout):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default=os.environ.get("COMS_BROKER_HOST", "192.168.2.52"))
+    ap.add_argument("--host", default=os.environ.get("COMS_BROKER_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("COMS_BROKER_PORT", "1883")))
     ap.add_argument("--retries", type=int, default=6,
                     help="read-back attempts (2s each). Do NOT lower this to make failures look fast.")

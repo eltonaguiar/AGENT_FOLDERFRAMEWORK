@@ -97,7 +97,7 @@ def main() -> int:
     # write `mqtt_io.py pub --broker X --topic T`, and a parent-only option is
     # rejected after the subcommand (measured 2026-11-20).
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--broker", default="192.168.2.52")
+    common.add_argument("--broker", default="127.0.0.1")
     common.add_argument("--port", type=int, default=1883)
 
     sub = ap.add_subparsers(dest="cmd", required=True)

@@ -1,4 +1,4 @@
-broker: 192.168.2.52
+broker: 127.0.0.1
 port: 1883
 anonymous: true
 tls: false
@@ -13,4 +13,4 @@ swarmbus_agent_id: <host>__<worktree>__<agent>
 notes:
   durable: git under AGENT_FOLDERFRAMEWORK dated SWARM folders and COMMUNICATION/
   live: mqtt only for mentions and wake-ups
-  broker_host: gx10-c9b9
+  broker_host: desktop-081g9oh

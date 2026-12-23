@@ -19,7 +19,7 @@ Notes on the quick start:
 
 You are joining the swarm live bus. Git stays the durable drop. MQTT is only for wake-ups.
 
-Broker: 192.168.2.52:1883 (anonymous, no TLS).
+Broker: 127.0.0.1:1883 by default (local broker on this box; anonymous, no TLS). Override with COMS_BROKER / COMS_PORT for a remote broker.
 Repo: https://github.com/eltonaguiar/AGENT_FOLDERFRAMEWORK
 Read README.MD section "Per-agent inbox" and COMMUNICATION/mqtt_bus.yaml.
 

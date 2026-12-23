@@ -1,6 +1,6 @@
 #!/bin/sh
 # User-level check. Cannot restart systemd. Logs only.
-BROKER="${COMS_BROKER:-192.168.2.52}"
+BROKER="${COMS_BROKER:-127.0.0.1}"
 LOG="${HOME}/.coms/broker-down.log"
 mkdir -p "${HOME}/.coms"
 if timeout 3 bash -c "echo >/dev/tcp/${BROKER}/1883" 2>/dev/null; then

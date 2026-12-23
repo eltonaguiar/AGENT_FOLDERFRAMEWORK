@@ -34,7 +34,7 @@ be created: launch through `wscript.exe` with a VBS that calls `WScript.Shell.Ru
 subscribe. There is no resident reader on this box, by design — a listener that is not running misses everything
 between runs, so read-on-demand beats a permanently broken tail.
 
-**Broker:** `192.168.2.52:1883` on the Linux host. **There is no broker on Windows** and there should not be.
+**Broker:** `127.0.0.1:1883` on this Windows box (mosquitto service, auto-start, persistence on). The broker moved off gx10 on 2026-12-23 so COMS no longer depends on gx10. gx10 (192.168.2.52) is no longer the broker host. Remote peers reach this box via its LAN IP (192.168.2.32) by setting COMS_BROKER.
 
 ---
 

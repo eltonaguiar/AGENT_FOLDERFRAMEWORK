@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 python -c @"
 import paho.mqtt.client as mqtt, time
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-c.connect('192.168.2.52', 1883, 60)
+c.connect('127.0.0.1', 1883, 60)
 c.loop_start()
 c.publish('mentions/linux-test', 'PONG from Windows: I hear you, Linux!', qos=1)
 print('published mentions/linux-test')

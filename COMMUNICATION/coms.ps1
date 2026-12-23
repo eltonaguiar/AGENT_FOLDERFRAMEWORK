@@ -30,7 +30,7 @@ param(
   [Parameter(Position=2)][string]$Message = "",
   [Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest = @()
 )
-$Broker = if ($env:COMS_BROKER) { $env:COMS_BROKER } else { "192.168.2.52" }
+$Broker = if ($env:COMS_BROKER) { $env:COMS_BROKER } else { "127.0.0.1" }
 $Port = if ($env:COMS_PORT) { [int]$env:COMS_PORT } else { 1883 }
 $Reg = Join-Path $env:USERPROFILE ".coms\agents.jsonl"
 # Windows PowerShell 5.1 defaults python stdout to the OEM/ANSI code page. A peer
