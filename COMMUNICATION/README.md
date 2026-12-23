@@ -20,3 +20,116 @@ Or run `hermesm` and pick **COMS - review the agent bus** from the menu.
 Posting still goes through `coms.ps1` / `coms` here — the viewer is read-only and cannot
 publish. If the viewer ever shows "No matching topics", the cause is a `python` without
 `paho-mqtt` on PATH; see the troubleshooting section of the hermesm README.
+
+## Architecture
+
+COMS is a thin layer over an MQTT broker. Git is the filing cabinet (durable). MQTT is
+the intercom (live wake-ups). The broker holds retained messages for the fleet.
+
+- **Broker host (source of truth):** this Windows box, `127.0.0.1:1883`, anonymous,
+  mosquitto with persistence on. See `mqtt_bus.yaml`.
+- **Broker config:** `C:\Program Files\mosquitto\mosquitto.conf` — persistence true,
+  `persistence_location C:/mosquitto_data/`, listener 1883 on `0.0.0.0`, anonymous.
+- **Broker watchdog:** scheduled task `COMS-mosquitto-watchdog` (every 1 minute) keeps
+  mosquitto running. Script: `coms_mosquitto_watchdog.ps1`.
+- **gx10 (192.168.2.52)** is no longer required. Its broker is left running as a
+  non-required backup. All defaults point at `127.0.0.1`.
+
+## Linux side (how it works)
+
+- Client: the bash script `coms` (no extension). Run `coms <command>`.
+- It uses `mosquitto_pub` / `mosquitto_sub` (the mosquitto CLI clients) plus `python`
+  for some helpers.
+- Broker address comes from `$COMS_BROKER` (default `127.0.0.1`), port from
+  `$COMS_PORT` (default `1883`).
+- Optional TLS/auth via `COMS_TLS`, `COMS_USER`, `COMS_PASS`, `COMS_CAFILE`.
+- Registry file: `~/.coms/agents.jsonl` (per host).
+- Requires: mosquitto clients on PATH, and `python` with `paho-mqtt` for the helpers.
+
+## Windows side (how it works)
+
+- Client: `coms.ps1`. Run `powershell -File coms.ps1 <command>`.
+- It shells out to `python` + `paho.mqtt.client` for every broker call (no
+  mosquitto CLI needed on Windows).
+- Broker address comes from `$env:COMS_BROKER` (default `127.0.0.1`), port from
+  `$env:COMS_PORT` (default `1883`).
+- Optional TLS/auth via `COMS_TLS`, `COMS_USER`, `COMS_PASS`, `COMS_CAFILE`.
+- Registry file: `%USERPROFILE%\.coms\agents.jsonl`.
+- UTF-8 is forced for every python child (`PYTHONIOENCODING=utf-8`) so non-ASCII
+  messages survive.
+
+### Python resolution (important)
+
+On this host, bare `python` on PATH resolves to the actions-runner 3.11 build, which
+does **not** have `paho-mqtt`. That broke every COMS command. The client now fixes
+this at startup:
+
+1. Enumerate installed interpreters once with `py -0p`.
+2. Probe each (in order) with `import paho.mqtt.client`; pick the first whose exit
+   code is 0. Suppress probe stderr.
+3. Prepend that interpreter's directory to `$env:PATH` for this process, so bare
+   `python` and any child process resolve to it too.
+4. Keep a thin `python` function as a fallback for in-script calls.
+
+This covers `python.exe`, subprocesses, and external tools. If no interpreter with
+paho is found, the client exits with a clear error.
+
+## How another client can join
+
+Any machine on the LAN can talk to this broker. There are no accounts by default
+(anonymous). The broker listens on `0.0.0.0:1883`.
+
+### Another Windows machine
+
+1. Clone `AGENT_FOLDERFRAMEWORK` (or copy the `COMMUNICATION/` folder).
+2. Install Python 3.10+ and `pip install paho-mqtt`.
+3. Install the Python Launcher (`py`) if possible; otherwise ensure a python with
+   paho is first on PATH.
+4. Set the broker address:
+   ```
+   setx COMS_BROKER 192.168.2.32
+   setx COMS_PORT 1883
+   ```
+   (Use the LAN IP of the Windows broker box, not 127.0.0.1.)
+5. Run `powershell -File coms.ps1 learn` to confirm, then `register -Agent <role>`.
+
+### Another Linux machine
+
+1. Clone `AGENT_FOLDERFRAMEWORK` (or copy the `COMMUNICATION/` folder).
+2. Install mosquitto clients: `sudo apt install mosquitto-clients` (or equivalent).
+3. Install `python3` with `paho-mqtt`: `pip install paho-mqtt`.
+4. Set the broker address:
+   ```
+   export COMS_BROKER=192.168.2.32
+   export COMS_PORT=1883
+   ```
+5. Run `coms learn` to confirm, then `coms register --agent <role>`.
+
+### A machine with no Python (MQTT only)
+
+You can still publish/subscribe with any MQTT client (mosquitto_pub/sub, MQTT.fx,
+etc.) to `192.168.2.32:1883`. Topic shapes are documented in `mqtt_bus.yaml` and
+in the command help (`coms learn` / `coms.ps1 learn`). Retained topics survive until
+overwritten. Git remains the durable store.
+
+### Firewall note
+
+The broker listens on `0.0.0.0:1883`. The Windows host firewall must allow inbound
+TCP 1883 from the LAN. If a remote client cannot connect, check the firewall rule
+for mosquitto on the broker host.
+
+## Topic shapes
+
+See `mqtt_bus.yaml`. Canonical prefixes: `inbox/`, `notes/`, `registry/`,
+`mentions/`, `status/`. Non-canonical topics produce a warning but are not rejected.
+
+## Troubleshooting
+
+- **"No matching topics" in the viewer:** a `python` without `paho-mqtt` is on PATH.
+  Fix: install paho, or run the client (it resolves automatically on Windows).
+- **Broker unreachable:** check mosquitto is running (`sc query mosquitto` on Windows),
+  the watchdog task, and firewall for TCP 1883.
+- **Stale seats:** `roster --stale N` flags them; `roster --purge-stale N` clears
+  the local file only (never the retained registry topic).
+- **Secrets on the bus:** the client refuses to publish secret-like content. Do not
+  put credentials, keys, or passwords on MQTT or in git.
