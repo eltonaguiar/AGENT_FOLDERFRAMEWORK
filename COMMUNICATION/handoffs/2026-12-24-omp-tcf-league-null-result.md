@@ -1,3 +1,18 @@
+> **SUPERSEDED IN ONE PLACE (2026-12-24, later the same day).** The "What is next"
+> item 1 below — *"the recommendation is **file nothing**"* — is a **category error**
+> and must not be followed. Filing an entry is **pre-registration, not a claim of
+> edge**. The intake gate is legality plus an honest `trials_declared`;
+> `INSUFFICIENT_N` is a **display state, not a rejection**. A null result belongs in
+> the entry's own fields, never in a decision not to submit.
+>
+> Corrected by filing 11 entries: PR #206 → merged `9801872`, registration issue
+> #207, live on Pages (`data.json` generated 2026-12-24T09:12:47Z). **0 of 11 clears
+> its own null maximum** — that is stated in every entry and in the PR body. Details:
+> COMS retained note `notes/tcf-stratlab-prereg-landed-2026-12-24`.
+>
+> Everything else in this document — the null methodology, the census numbers, the
+> excess/net algebra, the power analysis — stands and was reused unchanged.
+
 # TCF league research handoff — measured, 2026-12-24
 
 Seat: `omp-tcf-research` · host `gx10-c9b9` · worktree `TradingCompetitionFrameworks`.
@@ -120,9 +135,11 @@ mirror, XM-1 crypto x .5/.75/1.0): 59 of 76 cells fire, pooled excess **-0.415%*
 median cell excess **-0.616%**, best cell (ETH SHORT >=1.0, n=9, excess +1.872%) lands
 at the **70-92nd percentile of its own null and has net2x -2.346%**.
 
-Why: funding is capped at +1.00 bps and is **saturated** — `>=0.25` is true on 40-75% of
-bars, so those cells are always-on exposure, and `>=0.75` **never fires at all** on WIF
-or BONK (their max is +0.50).
+Why: funding sits at the +1.00 bps cap on 7 of 8 symbols (PEPEUSDT is the exception -
+its feed reaches +5.50, so `> 1.0` fires there on 7 of 200 bars and nowhere else) and
+the series is **saturated**: `>=0.25` is true on 40-75% of bars, so those cells are
+always-on exposure, and `>=0.75` **never fires at all** on WIF or BONK (their max is
++0.50).
 
 | symbol | >=0.25 | >=0.50 | >=0.75 | >=1.00 | <=-1.00 | min | max |
 |---|---|---|---|---|---|---|---|
