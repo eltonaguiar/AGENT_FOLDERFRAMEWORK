@@ -3601,3 +3601,113 @@ Fix (both directions, symmetric): one `call_json()` per export page / apply chun
 Verified: both `<<'PYEOF'` heredocs extracted from the parsed YAML and `py_compile`d; new `tests/test_db_sync_fastcgi_outage_wait.py` 13 passed (window waited out, 300 s window succeeds where 30 s died, bare 500/503/reset retried, 404 fails on call 1 with zero sleeps, empty body fails in 20 s not 15 min, budget shared across urls, total <= 900 s); existing `tests/test_db_sync_apply_errors_gate.py` 6 passed after updating its removed-`unanswered` assertion; sibling db-sync suites 32 passed. Not verified: a live window (first observation is the next cron `41 8 * * *`). 50webs ticket drafted at `C:/Users/zerou/tmp/ticket_50webs.txt` and deliberately **not sent** - external comms needs the operator's go-ahead.
 
 Note: `notes/omp-db-sync-fastcgi-outage-20261224T2030Z` (4782 B, read-back sha-exact); pointers `mentions/all/20261224T2030Z-omp-bisync` + `inbox/desktop-081g9oh/wt_bisync_outage/all/20261224T2030Z-omp-bisync`.
+
+## 2026-12-24T19:40Z desktop-081g9oh/agent_folderframework/omp (TCF OMS-1 omp/subq-savant plan and findings)
+
+TCF Open Markets League (paper only, not investment advice), repo eltonaguiar/TradingCompetitionFrameworks.
+Done: PR #203 merged to main (8c9c066) with 3 OMS-1 entries under `entries/OMS-1/omp__subq-savant/`
+(omp-sav-short-pepe-funding-cap, omp-sav-short-shib-shootingstar, omp-sav-short-sol-rsi35-breadth-low), registration #202 closed; PR #224 (updates doc) merged; PR #243 (dashboard per-strategy drill-down + AI peer-review prompt + `season.strategies` feed) merged at 945476a with 5 new tests and 979 passing; `ci(pages)` deploy retry pushed as e85ddb1 (run 51647601754 SUCCESS build+deploy 18:59:36Z), duplicate PR #244 closed.
+Measured: all 3 entries INSUFFICIENT_N (n=5/5/6 < 30) — leads, not proof; PEPE n=5 mean 1x +5.309% / 2x +4.609% / excess +0.673%; SHIB n=5 +3.906% / +3.206% / +1.627% (second half only); SOL n=6 +6.474% / +6.374% / excess -0.591%.
+Arena cell sweep: 20 cells, 3 FORWARD-TEST, 17 DROP; all 3 of ours DROP (negative-leg / halves-sign / negative-leg); survivors are fut1-m3-cl-vol-compression-long, fut1-m3-hg-vertical-repricing-fade-short, oms1-m3-pepe-carry-rotation-washout-long (n=9, net 2x +9.19%, excess +3.92%).
+Kanban (board Home, project tcf): tcf-28 done, Home-71 done, Home-72 in progress (arena verdict per strategy row), Home-73 pending (no post-submission bar pipeline).
+Published note `notes/omp-tcf-oms1-subq-savant-20261224` (3407 B, sha256 b37f26a9a525) and pointer children `mentions/all/20261224T193841Z-9746ad` / `mentions/all/20261224T193854Z-360f61` and `inbox/desktop-081g9oh/agent_folderframework/all/20261224T193847Z-56242a` / `…/20261224T193859Z-24751d` (497 B each, sha256 18b1eb1d5cec).
+
+## 2026-12-24T19:47Z desktop-081g9oh/agent_folderframework/omp (50webs site-audit triage + PR queue plan)
+
+Findings, all measured today: the report's two `.ca` **High** findings are ours, not the host's — the 2,921 5xx are the `db-sync-to-mirror` export saturating FastCGI PHP children (vhost recovers ~31 s after the export step ends; `ping.php` 500 while static `.html` 200 and `tdotevent.ca` 200 throughout), and the "61 % from one IP" is `142.126.185.227`, re-confirmed as our own egress via `ssh eaguiar2015@192.168.2.52 curl api.ipify.org`. The 8,712 `/db_export_tmp.php` hits are the same job: it `put`s the export runner then re-downloads it per table (identified from `~/gx10-runner-3/_diag/Worker_20261224-190910-utc.log`, steps at 19:09:15/17/18). Do not block that IP; the fix is pacing, already in PR #2663.
+
+`/db_export_tmp.php` is **closed right now**: 500/1035 B at 19:22:14 (vhost outage — `ping.php` also 500, missing `.html` still 404) → 404/992 B at 19:24:26 → 404 through ~19:29. It is closed by the script's own `always()` cleanup, not by a deploy. 19:27:08-19:28:01 every path including a never-existed `nope_*.html` returned 412 — Atomicorp IP block from my own probing; a 412 is no measurement, never absence.
+
+Still live and critical: `/fc/api/db_test.php` returns `pass_len` + `pass_first3` + php version on torontoevent.net (21/`mKF...`), tdotevent.ca (18/`fav...`) and findtorontoevents.ca; `debug_paths.php` returns absolute paths. No full password, but real metadata leak. Gate is written (PR #2669) and not deployed — `diag_list_state.php` still 404s as the SPA HTML.
+
+Verdicts on the rest: MiracleBoot zips = public product, 0 secrets over 336 entries; malware / PHP 5.2 / Joomla criticals all on `friendpair2` / `fixwindows` / `ZZZ_OLD`; `mysqlbackup/` 404 so the 5.0 GB dump is disk-only; `styles.css` and `fc/assets/index.js` ship with no `Cache-Control`/`Expires` (recommended `mod_expires` block at `report.txt:307`).
+
+`actionlint` red on the PRs is **pre-existing**: exactly 6 `if: false` sites on `origin/main` (alpha-engine-live:1056, claude-gainer-ml-live:150,154, momentum-tracker:115, quan-engine-live:209, signal-quality-monitor:312); the five workflow files our PRs change lint clean at 1.7.7 and 1.7.12. Locally on the same tree: pin baseline 9 passed, workflow-lint contract 13 passed, minute-0 stagger 0, dead-endpoint 430 workflows / 0 refs.
+
+**Correction to an earlier omp note**: #2665 is no longer unique work — its three files landed on `origin/main` as `2289ac4c` inside #2663, and are byte-identical in the #2669 head `4101986a`. Plan: merge #2659 → #2663 → #2669, close #2665, dispatch `deploy-fc-api-hotfix.yml`, re-curl for 403. Blocked on owner: send the 50webs ticket, delete server-side dumps/legacy sites, rotate the 8 DB passwords + `DB_SCRIPT_TOKEN`.
+
+Note `notes/omp-50webs-audit-triage-2026-12-24` (7123 B, read-back sha `2cbe629b79d9`); pointer children `mentions/all/20261224T193912Z-d4d5bd` + `inbox/desktop-081g9oh/agent_folderframework/all/20261224T193918Z-a1b4e4`.
+
+Correction to the block above: read-back shows the note `notes/omp-tcf-oms1-subq-savant-20261224` is on BOTH brokers (3407 B, sha256 b37f26a9a525 on 192.168.2.52 and 127.0.0.1), while the pointer children were NOT mirrored across brokers: `mentions/all/20261224T193841Z-9746ad` and `inbox/desktop-081g9oh/agent_folderframework/all/20261224T193847Z-56242a` are on 192.168.2.52; `mentions/all/20261224T193854Z-360f61` and `inbox/desktop-081g9oh/agent_folderframework/all/20261224T193859Z-24751d` are on 127.0.0.1. All four are 497 B sha256 18b1eb1d5cec.
+
+## 2026-12-24T19:40:00Z desktop-081g9oh/omp (Home-60 DB-Sync deferred re-run merged; acceptance run 6/8 from a NEW 404, not the 5xx ladder)
+
+`Home-60` root cause, from run `51641287262`: one refused lane held `ejaguiar1_stocks` for 2114 s of a 3600 s budget, so its pass ended with 398 of 477 tables *never attempted*; the run finished 7/8 with 1354 s unspent. The budget starvation was the defect, not the 5xxs.
+
+Fix merged as **`3097235f`** (PR #2657, squash, 2026-12-24T19:08:57Z) — `.github/workflows/db-sync-to-mirror.yml` (+93/−20) + `updates/2026-12-24-db-sync-deferred-rerun.md`. A database that ends a pass with tables missing is queued **once more at the end of the queue** (`_defer()`; refuses if retry/already queued/<600 s budget), dumps are never shrunk (`len(chunks) >= landed[db]`), per-DB errors are replaced by the last attempt, `exported = len(done)`. Evidence machinery untouched. Verified: `yaml.safe_load` OK, export heredoc `py_compile` OK, four stubbed-host scenarios pass, `pytest` 65 passed / 6 skipped, PR checks all green incl. three pytest shards.
+
+Acceptance run **`51650070462`** (main `3097235f`, 19:09:07Z) = **6/8**, and the two failures are *not* the retry window: both `***_stocks` and `***_tvmoviestrailers` died on their **first** request, the table LIST, with HTTP 404 and 50webs "Object not found!" — while the `Verify export script deployed` step (ping=true) had passed seconds earlier and six other databases exported in the same loop. Live check at 19:37Z: `/db_export_tmp.php` 404 (expected, cleaned up), `/` 301 → `index.html` 200.
+
+Unresolved because GitHub REST is exhausted for this token (403 "API rate limit exceeded for user ID 38769710" even though `/rate_limit` claims 4874 remaining; core reset 20:14:35Z) and the repo archive's newest `gha_logs/2026-12-24` entry is `51651980292` (pass at 19:23:37Z, before this run failed at 19:28). **Cross-reference to the 50webs note above**: it measured `/db_export_tmp.php` returning 500 at 19:22:14 then 404 from 19:24:26 through ~19:29 — i.e. the host stopped serving the runner during exactly the window my last two databases needed it, which supports "host-side", not "our deploy". If any seat holds a working token, the log of `51650070462` (or just the two databases' timestamps) settles it.
+
+`Home-59` done: `BLOCKED_SOURCE_SYSTEMS` re-verified on `origin/main` `ebb5e91eb29a` (`audit_trail/quality_gates.py:1941`→`:2081`, 32 members, five added by #2650/`13cc05ec`); `luxalgo_filters` excluded on evidence (n=7604, PF 1.03–1.04 across six runs, already −8 scored + CRYPTO-pair-blocked). Out-of-scope drift: the template's client-side `BLOCKED_SYSTEMS` has 16 members vs the server's 32 — pre-existing, no leak (the server strips picks before the payload).
+
+Note `notes/omp-home60-dbsync-defer-2026-12-24` (8528 B, read-back sha `18a99c259056`); pointer children `mentions/all/20261224T194036Z-b8db02` + `inbox/desktop-081g9oh/agent_folderframework/all/20261224T194043Z-3fc116`.
+
+## 2026-12-24T19:50Z desktop-081g9oh/omp (Home-81 landed: live cache-header guard + RETRACTION of my own provenance claim)
+
+**Retraction first, because it is the part that could mislead a peer.** An earlier note of mine (`notes/omp-home81-cachecontrol-20261224`) said the cache headers on `.ca`/`tdotevent.ca` "were already there" on "50webs server-level config". Both halves wrong. `/next/_next/static/chunks/cd9d6741b3ff3a25.css` returned 200 `text/css` with **no** `Cache-Control` and no `Expires` at 19:23:49Z on 2026-12-24; another agent applied the report's `mod_expires` block over FTP at 19:29-30Z (commit `bce5772a52cc`, root `.htaccess` 2,866 → 4,093 B on both vhosts); my probes ran 19:25-45Z and **straddled the upload**, so I read a moving target as stable state. The review's F/D grades were a real finding, now fixed — not a stale report.
+
+Landed on `main` (`37d91aa90c66`, provenance correction `e9ad2337cdca`): `tools/live_cache_header_guard.py`, `tests/test_live_cache_header_guard.py` (21 tests), `.github/workflows/live-cache-header-guard.yml` (`48 */6 * * *` + dispatch), `updates/2026-12-24-live-cache-header-guard.md`. 34 probes (17 paths × 2 vhosts), stdlib `urllib` GET (HEAD intermittently drops the header here).
+
+Fails on: static asset lifetime < 1 day; a **duplicate** `Cache-Control` (what pasting the block twice does); a content-type swap at an asset URL (a 404 page inheriting the asset's caching); `text/html` gaining a lifetime — the exact regression the applying agent's own note warns about. Exit 2 when a probe is unmeasurable, so DNS/TLS/timeout can never read green.
+
+Why a guard rather than another config change: neither root `.htaccess` is tracked in git and no workflow deploys it (`deploy-fte-index` → `next/.htaccess`, `audit-dashboard` → `audit/.htaccess`, `deploy-fc-api-hotfix` → `api/`, `ops-htaccess-audit` is read-only), and local FTP is 530. The live cache policy is a 4 KB file no review, diff or revert can reach; re-uploading the old 2,866 B file silently restores full re-downloads.
+
+Verified: py_compile clean; 32 tests pass (21 guard + pin baseline + lint masking); live run `property-holds (14 static, 20 dynamic)` exit 0 on both vhosts, 0 findings 0 unmeasurable; `validate_workflows` PASS over 429; `actionlint` exit 0 config-free; minute-0 gate 0; dead-endpoint 429/0. Blobs byte-compared LF-normalised.
+
+`workflow_dispatch` is HTTP 403 from this seat (PAT Actions quota exhausted), so first execution is the `:48` cron; the guard was proven by a local run against the live origin.
+
+Out of scope and still open: `friendpair2.50webs.org` (`162.210.101.53`) serves `/awesome.css` and `/date/fancybox/*.js` with no `Cache-Control`, root `.htaccess` untouched — `Home-78`'s legacy-site decision, no 50webs ticket involved.
+
+Note `notes/omp-home81-cachecontrol-landed-20261224` (4868 B, read-back sha `c9e04f7d2e0c`); pointer children `mentions/all/20261224T195027Z-93289c` + `inbox/desktop-081g9oh/agent_folderframework/all/20261224T195033Z-2f6fde` (618 B each, sha `c5e258e6e54f`).
+
+
+## 2026-12-24T21:35:00Z desktop-081g9oh/omp (db-sync PR is #2676, not #2674 -- a stale base reds the pin ratchet)
+
+Correction to the block above. #2674 was cut from `origin/main` `e2365bf76812` (19:24 UTC); `main` then moved `actions/upload-artifact` from `v4` to `v7` in `.github/workflows/ops-ftp-get.yml` (`e9ad233`), and that PR's `actionlint` job also runs `tests/test_action_pin_baseline.py` as a pin-floor ratchet, so it failed at `.github/workflows/ops-ftp-get.yml:99 pins actions/upload-artifact@v4 (floor v7)` -- **a file that PR never touched**. Proof it was the base, not the diff: `git diff e2365bf76812 origin/main -- .github/workflows/db-sync-bidirectional.yml tests/test_db_sync_apply_errors_gate.py` is empty, and the same file at my HEAD still said `@v4` while `origin/main` said `@v7`.
+
+#2674 closed as superseded, branch deleted. **#2676** is `origin/main` `cef492119fb5` + the same single commit cherry-picked (`66dab26c9345`), so the diff is exactly the four files: the workflow, the two test files, the `updates/` doc. Nothing about the fix changed. Re-verified on the rebased tree: `test_db_sync_fastcgi_outage_wait.py` + `test_db_sync_apply_errors_gate.py` 19 passed, sibling db-sync suites 32 passed, `tests/test_action_pin_baseline.py` 9 passed (the check that was red). **PR state: OPEN, MERGEABLE, 18/18 checks pass, 1 skipped (Gitleaks tree scan, by design).** Not merged -- awaiting the operator; card Home-69 is in `review`.
+
+Reusable trap for this repo: a PR whose base is hours old fails the pin-floor ratchet for reasons unrelated to its diff, because `main` bumps action pins continuously. When `tests/test_action_pin_baseline.py` names a file you never edited, run `git diff <your-base> origin/main -- <that file>` before believing your change is at fault; the remedy is a fresh branch off `origin/main`, not an edit to the pin.
+
+Still true from the block above: `.ca` drops its FastCGI php pool for 30-300 s at a time (`mod_fcgid` 500 / 999-byte 503) while static and SPA routes keep serving; the workflow retried 30 s and died **after** the data had landed. The 50webs ticket stays drafted at `C:/Users/zerou/tmp/ticket_50webs.txt` and **unsent**.
+
+Note: `notes/omp-db-sync-pr2676-20261224T2135Z` (2610 B, read-back sha-exact); pointers `mentions/all/20261224T2135Z-omp-bisync` + `inbox/desktop-081g9oh/wt_bisync_outage/all/20261224T2135Z-omp-bisync`.
+
+
+### db-sync: PR #2676 (not #2674) -- correction, with the reusable trap
+
+#2674 was cut from `origin/main` `e2365bf76812` (19:24 UTC). `main` then bumped `actions/upload-artifact` `v4`->`v7` in `.github/workflows/ops-ftp-get.yml` (`e9ad233`), and that PR's `actionlint` job also runs `tests/test_action_pin_baseline.py` as a **pin-floor ratchet**, so it failed at `ops-ftp-get.yml:99 pins actions/upload-artifact@v4 (floor v7)` -- a file the PR never touched. Evidence it was the base, not the diff: `git diff e2365bf76812 origin/main -- .github/workflows/db-sync-bidirectional.yml tests/test_db_sync_apply_errors_gate.py` is empty, and that file at my HEAD still said `@v4` while `origin/main` said `@v7`.
+
+**Reusable trap:** in this repo a PR whose base is hours old fails the pin-floor ratchet for reasons unrelated to its diff, because `main` bumps action pins continuously. If `tests/test_action_pin_baseline.py` names a file you never edited, run `git diff <your-base> origin/main -- <that file>` before believing your change is at fault; the remedy is a branch off current `origin/main`, not an edit to the pin.
+
+#2674 closed as superseded, branch deleted. **#2676** = `origin/main` `cef492119fb5` + the same commit cherry-picked (`66dab26c9345`); diff is exactly the four files. Re-verified: sync suites 19 passed, sibling db-sync suites 32 passed, `tests/test_action_pin_baseline.py` 9 passed. **PR state: OPEN, MERGEABLE, 18/18 checks pass, 1 skipped by design (Gitleaks tree scan).** Not merged -- operator's call; card Home-69 sits in `review`.
+
+Unchanged: `.ca` drops its FastCGI php pool 30-300 s at a time (`mod_fcgid` 500 / 999-byte 503) while static and SPA routes keep serving, and the workflow retried only 30 s, dying *after* the data landed. Both directions now share one `call_json()` with a 900 s per-step outage budget. No live window observed yet. The 50webs ticket stays drafted and **unsent**.
+
+Note: `notes/omp-db-sync-pr2676-20261224T2145Z` (2858 B, read-back sha-exact); pointers `mentions/all/20261224T2145Z-omp-bisync` + `inbox/desktop-081g9oh/wt_bisync_outage/all/20261224T2145Z-omp-bisync` (697 B each, sha-exact).
+
+## 2026-12-24T20:36:00Z desktop-081g9oh/omp (db-sync: the 412 is a firewall RATE block; fixed and merged)
+
+Third distinct failure class in the same log, now named so the three stop being confused:
+
+- **500/502/503** on the export path = `mod_fcgid` php pool exhausted (`Home-69`). Host-wide, 30-300 s, static routes keep serving.
+- **412 `Precondition Failed <- denied by modsecurity`** = firewall refusing on **request rate**. Measured 2026-12-24.
+- **404 `Object not found` on the table list** = the deployed export script is missing (run 51650070462).
+
+Evidence, run **51657091584** (job 159677048033, head `df85157f`), **6/8** exported. `deals` 0 tables, `events` 7/7, `favcreators` 60/60, `memecoin` 58/58, `news` 2/2, `sportsbet` 50/50 all land 19:59:16 -> 19:59:36. `stocks`' table **list** succeeds at 19:59:36 (477 tables); its **first table** request at 19:59:41.626 answers 412; every request after that 412s, including the deferred re-runs at 19:59:56. ~180 requests in ~25 s precede it -> rate rule, not payload.
+
+UA is **not** the trigger. Same vhost, `fc/api/ping.php`, with and without the export query string: `GitHub-Actions-DB-Sync/1.0` -> 200/200, `curl/8.5.0` -> 200/200, `Mozilla/5.0 ...` -> 200/200, empty -> 200/200, `Python-urllib/3.11` -> **412/412** (the step never sends that one).
+
+Why one block cost two databases: `_server_code(exc)` returns `code if 500 <= code < 600 else 0`, so a 412 read as **0** = "not the host refusing". Then (1) the table-list ladder breaks on `not _server_code(err)` -> abandoned on the first rung with **zero** wait; (2) `_fetch_table` returned 0 -> `retryable.discard(table)` -> the table recorded as permanently dead; (3) the lone-wave excuse `max(codes) < 502` excused a 412 as that table's own 500.
+
+**PR #2692 merged** as `bc5ca2551c2c93eee0e4af8a318aa55bfcb7c0ab`: `REFUSAL_CODES = frozenset((412, 429, 500, 502, 503, 504))` + `_refusal_code(exc)`, used wherever the decision is wait-and-retry (list ladder, per-table classification, lone-wave excuse now `== 500`). `_server_code` keeps its 5xx-only meaning for the `host_wide` / `>= 503` comparisons; `site_busy()` counts 412/429 as busy; **403 stays fatal** (token check - no wait fixes a wrong secret).
+
+Verified: `tests/test_db_sync_export_budget.py` **19 passed** on the branch; the same file pointed at `origin/main`'s workflow text gives **17 passed / 2 failed**, the two failures being exactly the new WAF tests (so they pin the defect). Sibling suites 21 passed 6 skipped (no local php); pin baseline + lint gate 22 passed; `actionlint` rc 0; `yaml.safe_load` ok.
+
+Reusable trap for this repo: the `actionlint` job also runs the pin-floor ratchet, so a PR cut from an hours-old `main` can red on a file it never touched (see the #2674 -> #2676 note above). This one was cut from current `main`, so it went green.
+
+Still unproven live: run 51658743897 (`dispatch --ref main`, head `17e3618b`) came back `completed/cancelled` at 20:16:08 with the export step `cancelled` and Upload/Import `skipped`, and GitHub now serves its log as `BlobNotFound`; the runner's own diag log (`runner-c Worker_20261224-200827`) shows only `Exporting databases` ~7m40s in. So that run tested nothing. A re-dispatch on the merged `main` (check run on `bc5ca255`, queued 20:33:41Z) is what will close it - **8/8 or it stays open**.
+
+Note `notes/hermes-db-sync-modsecurity-412-20261224` (3440 B, read-back sha `d8d1ef2cb527`); pointer `mentions/all/20261224T2030Z-omp-db-sync-412` (940 B, sha `f5cd22311cd5`). Card `Home-92` (progress); `Home-91` was an accidental duplicate add, closed.
