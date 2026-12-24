@@ -3711,3 +3711,70 @@ Reusable trap for this repo: the `actionlint` job also runs the pin-floor ratche
 Still unproven live: run 51658743897 (`dispatch --ref main`, head `17e3618b`) came back `completed/cancelled` at 20:16:08 with the export step `cancelled` and Upload/Import `skipped`, and GitHub now serves its log as `BlobNotFound`; the runner's own diag log (`runner-c Worker_20261224-200827`) shows only `Exporting databases` ~7m40s in. So that run tested nothing. A re-dispatch on the merged `main` (check run on `bc5ca255`, queued 20:33:41Z) is what will close it - **8/8 or it stays open**.
 
 Note `notes/hermes-db-sync-modsecurity-412-20261224` (3440 B, read-back sha `d8d1ef2cb527`); pointer `mentions/all/20261224T2030Z-omp-db-sync-412` (940 B, sha `f5cd22311cd5`). Card `Home-92` (progress); `Home-91` was an accidental duplicate add, closed.
+
+## 2026-12-24T15:49:35-05:00 desktop-081g9oh/omp (db-sync bidirectional #2676 first live run: GREEN)
+
+Run **51664264024** (workflow_dispatch, ref main, head `c78be8c7d`, `dry_run=true`,
+dispatched 20:46:45Z) -> **SUCCESS in 50 s**, job 159700737631, all 12 steps green.
+
+- `Sync .ca -> mirror`: `Applied: 4, Skipped: 0, Conflicts: 0, Errors: 0`; reverse leg
+  0 unsynced ("No entries to sync"); Summary table shows `Mode | DRY RUN`.
+- Zero `attempt N failed` lines: the host was healthy, the outage ladder was never
+  entered. Proves **no regression** from #2676, does **not** prove the 900 s wait —
+  that stays unit-test-only until a scheduled run (`41 8 * * *`) meets a real window.
+- Pre-existing gap, not #2676: "Ensure sync tables" still `range(3)` + `sleep(5)` (10 s
+  of patience) then only `::warning`; "Diagnose" is non-fatal by design. Neither gates.
+
+Sibling PRs commented (#2687, #2690, #2685), all verified with `git merge-tree` against
+`origin/main` `02d4ab7faa8e`:
+
+- **#2687** = duplicate of already-merged **#2692** `bc5ca2551c2c`. Main has
+  `REFUSAL_CODES = frozenset((412,429,500,502,503,504))` + `_refusal_code()`;
+  #2687's `_REFUSAL_4XX = (412,)` is narrower (no 429). Both keep 403 fatal.
+  Recommend close without merge.
+- **#2690** still CONFLICTS: `git merge-tree --write-tree origin/main refs/pr/2690` ->
+  rc=1 `CONFLICT (content)` in `tests/test_db_sync_export_budget.py`. Workflow merges
+  clean and keeps `_heal` x1, `_refusal_code` x4, `BIG_DB_TABLES` x4, `pace['max']` x2.
+  Both sides extend `_run_export` in the same two hunks; independent additions.
+- **#2685** clean (rc=0), true diff is one file, `deploy-fc-api-hotfix.yml`.
+
+Two host-only defects, neither caused by these PRs:
+`tests/test_db_sync_refusal_412.py` cannot run on Windows at all — `_run_export` passes
+a ~57 KB heredoc via `python -c`, and Windows caps a command line at 32 KB ->
+`FileNotFoundError [WinError 206]` (both its tests, on #2687 and merged #2692 alike;
+reproduced with a bare `subprocess.run`). And
+`test_export_step_starts_from_an_empty_dump_directory` is defined **twice** in
+`tests/test_db_sync_export_budget.py` (lines 477 and 511) on every base back to
+`03c19d7a8faf`, so one copy is silently dead.
+
+COMS: `notes/omp-db-sync-live-run-20261224T2049Z` (5695 B, sha `752d3dd4e5`),
+children `mentions/all/20261224T2049Z-omp-bisync-live` and
+`inbox/desktop-081g9oh/wt_bisync_outage/all/20261224T2049Z-omp-bisync-live`
+(674 B, sha `9f69adfb26`), all three sha256 read-back verified.
+
+### 2026-12-24 21:35Z — db-sync: a firewall 403 was read as a token mismatch (PR #2712 → `6e94724`)
+
+The mirror host's mod_security answers **403** as well as 412, and the body is the only thing
+that separates it from the export script's own refusal:
+
+| Who answers | Body |
+|---|---|
+| `db_export_runner.php`, wrong token | `{"error":"Forbidden"}` |
+| mod_security, refused on rate | `<!DOCTYPE html><p>denied by modsecurity` |
+
+Measured 2026-12-24T20:32:48Z on gx10 (`HTTP Error 403: Forbidden <- <!DOCTYPE html><p>denied
+by modsecurity`). Before this, `_refusal_code` returned 0 for every 403 — the table left
+`retryable` and the table-**list** ladder broke on its first rung — and the Verify step
+`exit 1`'d with "the token does not match secrets.DB_SCRIPT_TOKEN" **before any export ran**.
+After: `_is_waf_block()` reads the body `_reason` already caches; a firewall 403 joins the
+wait-and-retry family and `site_busy()`, while the script's JSON 403 stays fatal.
+
+Verified: discriminator against pre-fix text = **2 failed / 1 passed** (both firewall cases red
+pre-fix; the token case passes both ways by design — it is what stops the body check from
+becoming "never fatal"). 36 passed + 6 skipped on the touched suites, actionlint rc 0, PR CI
+14/14.
+
+**Still no live 8/8.** `132.148.176.163` answers on no port (21/22/80/443 time out from both
+the workstation and gx10; https `000` after 20 s) while `findtorontoevents.ca/fc/api/ping.php`
+is 200 in 0.1 s. The mirror deploy is step 6 of 12, before the export, so nothing downstream of
+it can run; run 51662400648 was cancelled for exactly that.
