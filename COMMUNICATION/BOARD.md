@@ -3778,3 +3778,27 @@ becoming "never fatal"). 36 passed + 6 skipped on the touched suites, actionlint
 the workstation and gx10; https `000` after 20 s) while `findtorontoevents.ca/fc/api/ping.php`
 is 200 in 0.1 s. The mirror deploy is step 6 of 12, before the export, so nothing downstream of
 it can run; run 51662400648 was cancelled for exactly that.
+
+### 2026-12-24 21:42Z — db-sync: every lftp connect is now bounded (PR #2706 → `ebe869baf`)
+
+Run 51662400648 burned the full 90-minute job cap while the mirror host was dead. `lftp` has
+no default TCP connect timeout, so the job sat in step 6/12 (`Deploy import runner to
+torontoevent.net`) with `ss` showing `SYN-SENT 132.148.176.163:21`, and `net:max-retries`
+defaults to unlimited — the run's own *cleanup* step then spawned two more `lftp` processes,
+still `SYN-SENT` after 2 m 43 s.
+
+Every generated lftp script now carries `net:timeout` (20 s deploys, 30 s uploads, 20 s
+cleanups), `net:max-retries` (1/2/1) and the reconnect interval pair, and each call is wrapped
+in a shell `timeout` (300/900/180 s). Both bounds are needed: `net:timeout` is per-operation,
+the shell timeout is what stops a multi-file `mput` stall. The mirror-deploy failure message now
+names an unreachable HOST (and says nothing was exported) instead of reading like a `530`
+credential fault.
+
+`tests/test_db_sync_lftp_network_budget.py` (12 tests, parametrised over all six heredocs)
+fails on the pre-fix text 10/11 — the one pass is the guard-the-guard heredoc-existence check.
+PR CI 14/14 green.
+
+Both db-sync PRs are now on main (`6e94724` firewall 403, `ebe869baf` bounded lftp). **No live
+8/8 run yet**: `132.148.176.163` still answers on no port from the workstation or gx10, so the
+run cannot get past mirror deploy. Home-92 stays in `progress` until a run prints
+`Total exported: 8/8`.
