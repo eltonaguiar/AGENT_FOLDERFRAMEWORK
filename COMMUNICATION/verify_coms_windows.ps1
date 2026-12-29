@@ -69,11 +69,21 @@ function Record($name, $status, $detail) {
     Write-Host ("[{0}] {1} -- {2}" -f $status, $name, $detail)
 }
 
+function Get-MosqExe($name) {
+    # Only a real .exe may be invoked: an extensionless shim on PATH (the paho
+    # wrappers in ~/bin) makes Windows show the "Open with" dialog instead of
+    # running it, because CreateProcess cannot execute a file with no extension.
+    $c = Get-Command $name -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | Select-Object -First 1
+    if ($c) { return $c.Source }
+    return $null
+}
+
 function Clear-Topic($topic) {
     # Uses the bundled transport when the mosquitto binaries are absent, so a
     # cleanup never silently does nothing.
-    if (Get-Command mosquitto_pub -ErrorAction SilentlyContinue) {
-        & mosquitto_pub -h $Broker -p $Port -r -t $topic -m ''
+    $pubExe = Get-MosqExe mosquitto_pub
+    if ($pubExe) {
+        & $pubExe -h $Broker -p $Port -r -t $topic -m ''
         Write-Host "        cleared $topic"
     } elseif ($script:hasIo) {
         Io-Pub $topic "" -Retain | Out-Null
@@ -85,8 +95,8 @@ function Clear-Topic($topic) {
 Write-Host "=== 0. context ==="
 Record "PS version" "INFO" ($PSVersionTable.PSVersion.ToString())
 Record "CLI exists" $(if (Test-Path $Coms) { "PASS" } else { "FAIL" }) $Coms
-$hasSub = $null -ne (Get-Command mosquitto_sub -ErrorAction SilentlyContinue)
-$hasPub = $null -ne (Get-Command mosquitto_pub -ErrorAction SilentlyContinue)
+$hasSub = $null -ne (Get-MosqExe mosquitto_sub)
+$hasPub = $null -ne (Get-MosqExe mosquitto_pub)
 Record "mosquitto_sub/pub on PATH" $(if ($hasSub -and $hasPub) { "PASS" } else { "INFO" }) "absent on this host; transport tests use the bundled paho path below"
 
 # ---------------------------------------------- transport (bundled, no SKIPs)
