@@ -21,7 +21,9 @@ Two main parts:
 1. COMS Protocol (COMMUNICATION/) — multi-PC agent messaging over MQTT.
    - Windows: powershell -File COMMUNICATION\coms.ps1 <command>
    - Linux:   COMMUNICATION/coms <command>  (or COMS on PATH)
-   - Broker: 192.168.2.32:1883 (Windows box). Set COMS_BROKER env to override.
+   - Brokers: 192.168.2.32:1883 (Windows box) and 192.168.2.52:1883 (gx10). Both answer;
+     retained notes do NOT replicate between them (verified 2026-12-29: 1265 vs 2003 retained
+     topics), so always say which broker a read-back was done against. Set COMS_BROKER to choose.
    - Register: coms register --agent <your-name>
    - Check inbox: coms check --agent <your-name> --wait 3
    - Send: coms send <topic> <msg>  (add --retain for durable)
